@@ -41,6 +41,13 @@ proxy = http://127.0.0.1:1080
 - Works locally at the process level, offering an alternative to global VPN solutions.
 - Supports Discord Canary and PTB versions in addition to the main version.
 
+## macOS
+
+This project is Windows-only. A separate community port for macOS
+(launcher + injected shim with the same Direct-mode UDP handling) is
+maintained at https://github.com/hosxam/discord-drover-macos.
+It is not affiliated with or supported by this repository.
+
 ## Optional `drover-packet.bin`
 
 If a `drover-packet.bin` file is present, its contents are sent at the start of each new outgoing UDP connection, before the built-in UDP manipulation. This can help bypass voice chat restrictions on networks where the built-in manipulation alone is not enough.

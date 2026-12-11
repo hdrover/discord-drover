@@ -37,6 +37,10 @@ var
   RealVerQueryValueW: pointer;
 
   RealGetEnvironmentVariableW: function(lpName: LPCWSTR; lpBuffer: LPWSTR; nSize: DWORD): DWORD; stdcall;
+  RealRegQueryValueExW: function(hKey: HKEY; lpValueName: LPCWSTR; lpReserved: pointer; lpType: PDWORD;
+    lpData: PByte; lpcbData: PDWORD): LongInt; stdcall;
+  RealRegGetValueW: function(hKey: HKEY; lpSubKey, lpValue: LPCWSTR; dwFlags: DWORD; pdwType: PDWORD;
+    pvData: pointer; pcbData: PDWORD): LongInt; stdcall;
   RealCreateProcessW: function(lpApplicationName: LPCWSTR; lpCommandLine: LPWSTR;
     lpProcessAttributes, lpThreadAttributes: PSecurityAttributes; bInheritHandles: bool; dwCreationFlags: DWORD;
     lpEnvironment: pointer; lpCurrentDirectory: LPCWSTR; const lpStartupInfo: TStartupInfoW;
@@ -60,6 +64,19 @@ var
   droverOptions: TDroverOptions;
   proxyValue: TProxyValue;
   commandLineCache: string;
+
+const
+  INTERNET_SETTINGS_KEY = '\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
+  REGISTRY_USER_PREFIX = '\REGISTRY\USER\';
+  KEY_NAME_INFORMATION_CLASS = 3;
+  RRF_RT_REG_SZ = $00000002;
+  RRF_RT_REG_DWORD = $00000010;
+  ERROR_UNSUPPORTED_TYPE = 1630;
+
+function NtQueryKey(KeyHandle: THandle; KeyInformationClass: integer; KeyInformation: pointer; Length: ULONG;
+  var ResultLength: ULONG): LongInt; stdcall; external 'ntdll.dll';
+function DroverRegGetValueW(hKey: HKEY; lpSubKey, lpValue: LPCWSTR; dwFlags: DWORD; pdwType: PDWORD;
+  pvData: pointer; pcbData: PDWORD): LongInt; stdcall; external advapi32 name 'RegGetValueW';
 
 procedure MyGetFileVersionInfoA;
 asm
@@ -168,6 +185,116 @@ begin
   end;
 
   result := RealGetEnvironmentVariableW(lpName, lpBuffer, nSize);
+end;
+
+// Discord 1.0.9273+ (updater_client 101316) no longer reads http(s)_proxy from the environment:
+// updater.node takes its proxy only from HKCU\...\Internet Settings (ProxyEnable/ProxyServer) and
+// accepts only HTTP proxies there. Report the Drover proxy there; for a SOCKS5 proxy the resulting
+// "CONNECT host:port" request is converted by ConvertHttpToSocks5.
+
+function IsProxyValueName(lpValueName: LPCWSTR): boolean;
+begin
+  result := (lpValueName <> nil) and (SameText(lpValueName, 'ProxyEnable') or SameText(lpValueName, 'ProxyServer'));
+end;
+
+function GetRegistryKeyPath(hKey: HKEY): string;
+var
+  buf: array [0 .. 1023] of byte;
+  len, nameLen: ULONG;
+begin
+  result := '';
+  if hKey = HKEY_CURRENT_USER then
+    exit(REGISTRY_USER_PREFIX + 'CurrentUser');
+  if NtQueryKey(THandle(hKey), KEY_NAME_INFORMATION_CLASS, @buf, SizeOf(buf), len) <> 0 then
+    exit;
+  nameLen := PULONG(@buf)^;
+  if nameLen > SizeOf(buf) - SizeOf(ULONG) then
+    exit;
+  SetString(result, PWideChar(@buf[SizeOf(ULONG)]), nameLen div SizeOf(WideChar));
+end;
+
+function IsInternetSettingsKey(hKey: HKEY; lpSubKey: LPCWSTR): boolean;
+var
+  path: string;
+begin
+  path := GetRegistryKeyPath(hKey);
+  if (lpSubKey <> nil) and (lpSubKey^ <> #0) then
+    path := path + '\' + string(lpSubKey);
+  path := ExcludeTrailingPathDelimiter(path);
+  result := (Length(path) > Length(REGISTRY_USER_PREFIX) + Length(INTERNET_SETTINGS_KEY)) and
+    SameText(Copy(path, 1, Length(REGISTRY_USER_PREFIX)), REGISTRY_USER_PREFIX) and
+    SameText(Copy(path, Length(path) - Length(INTERNET_SETTINGS_KEY) + 1, MaxInt), INTERNET_SETTINGS_KEY);
+end;
+
+procedure GetFakeInternetSettingsValue(lpValueName: LPCWSTR; allowedTypes: DWORD; lpType: PDWORD; lpData: pointer;
+  lpcbData: PDWORD; out status: LongInt);
+var
+  server: string;
+  valueType, requiredSize, enableValue: DWORD;
+  src: pointer;
+begin
+  server := proxyValue.host + ':' + IntToStr(proxyValue.port);
+  enableValue := 1;
+
+  if SameText(lpValueName, 'ProxyEnable') then
+  begin
+    valueType := REG_DWORD;
+    src := @enableValue;
+    requiredSize := SizeOf(DWORD);
+  end
+  else
+  begin
+    valueType := REG_SZ;
+    src := PChar(server);
+    requiredSize := DWORD(Length(server) + 1) * SizeOf(Char);
+  end;
+
+  if (allowedTypes <> 0) and (((valueType = REG_DWORD) and (allowedTypes and RRF_RT_REG_DWORD = 0)) or
+    ((valueType = REG_SZ) and (allowedTypes and RRF_RT_REG_SZ = 0))) then
+  begin
+    status := ERROR_UNSUPPORTED_TYPE;
+    exit;
+  end;
+
+  if lpType <> nil then
+    lpType^ := valueType;
+
+  if lpData = nil then
+  begin
+    if lpcbData <> nil then
+      lpcbData^ := requiredSize;
+    status := ERROR_SUCCESS;
+  end
+  else if (lpcbData = nil) or (lpcbData^ < requiredSize) then
+  begin
+    if lpcbData <> nil then
+      lpcbData^ := requiredSize;
+    status := ERROR_MORE_DATA;
+  end
+  else
+  begin
+    Move(src^, lpData^, requiredSize);
+    lpcbData^ := requiredSize;
+    status := ERROR_SUCCESS;
+  end;
+end;
+
+function MyRegQueryValueExW(hKey: HKEY; lpValueName: LPCWSTR; lpReserved: pointer; lpType: PDWORD; lpData: PByte;
+  lpcbData: PDWORD): LongInt; stdcall;
+begin
+  if IsProxyValueName(lpValueName) and IsInternetSettingsKey(hKey, nil) then
+    GetFakeInternetSettingsValue(lpValueName, 0, lpType, lpData, lpcbData, result)
+  else
+    result := RealRegQueryValueExW(hKey, lpValueName, lpReserved, lpType, lpData, lpcbData);
+end;
+
+function MyRegGetValueW(hKey: HKEY; lpSubKey, lpValue: LPCWSTR; dwFlags: DWORD; pdwType: PDWORD; pvData: pointer;
+  pcbData: PDWORD): LongInt; stdcall;
+begin
+  if IsProxyValueName(lpValue) and IsInternetSettingsKey(hKey, lpSubKey) then
+    GetFakeInternetSettingsValue(lpValue, dwFlags and $FFFF, pdwType, pvData, pcbData, result)
+  else
+    result := RealRegGetValueW(hKey, lpSubKey, lpValue, dwFlags, pdwType, pvData, pcbData);
 end;
 
 procedure FindDiscordDirs(list: TStringList);
@@ -568,6 +695,13 @@ begin
   BuildCommandLineCache;
 
   RealGetEnvironmentVariableW := InterceptCreate(@GetEnvironmentVariableW, @MyGetEnvironmentVariableW, nil);
+
+  if proxyValue.isSpecified then
+  begin
+    RealRegQueryValueExW := InterceptCreate(@RegQueryValueExW, @MyRegQueryValueExW, nil);
+    RealRegGetValueW := InterceptCreate(@DroverRegGetValueW, @MyRegGetValueW, nil);
+  end;
+
   RealCreateProcessW := InterceptCreate(@CreateProcessW, @MyCreateProcessW, nil);
   RealGetCommandLineW := InterceptCreate(@GetCommandLineW, @MyGetCommandLineW, nil);
 

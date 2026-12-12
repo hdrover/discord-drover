@@ -154,7 +154,7 @@ begin
       if not SaveOptions(s, opt) then
         errors.Add(s);
 
-      s := dir + DLL_FILENAME;
+      s := dir + GetTargetDllFilename(IsPhoenixDir(dir));
       if not SameText(dllPath, s) and not CopyFile(PChar(dllPath), PChar(s), false) then
         errors.Add(s);
 
@@ -208,7 +208,7 @@ begin
   try
     FindDiscordDirs(dirs);
     for dir in dirs do
-      for filename in [OPTIONS_FILENAME, DLL_FILENAME] + GetExtraFilenames(dir, true) do
+      for filename in [OPTIONS_FILENAME, DLL_FILENAME, PHOENIX_DLL_FILENAME] + GetExtraFilenames(dir, true) do
       begin
         s := dir + filename;
         if FileExists(s) and (not DeleteFile(s)) then
@@ -264,13 +264,23 @@ end;
 
 function TfrmMain.FindMostSuitableOptionsPath: string;
 var
-  dirs: TStringList;
+  dirs, dirsWithOptions: TStringList;
   s, dir: string;
 begin
   dirs := TStringList.Create;
   try
     FindDiscordDirs(dirs);
-    dir := GetNewestDiscordDir(dirs);
+    dirsWithOptions := TStringList.Create;
+    try
+      for s in dirs do
+      begin
+        if FileExists(s + OPTIONS_FILENAME) then
+          dirsWithOptions.Add(s);
+      end;
+      dir := GetNewestDiscordDir(dirsWithOptions);
+    finally
+      dirsWithOptions.Free;
+    end;
   finally
     dirs.Free;
   end;
@@ -293,9 +303,10 @@ procedure TfrmMain.FindDiscordBaseDirs(list: TStringList);
 var
   reg: TRegistry;
   match: TMatch;
-  s, app: string;
+  s, app, localAppData: string;
 const
-  APPS: array [0 .. 2] of string = ('Discord', 'DiscordCanary', 'DiscordPTB');
+  APPS: array [0 .. 3] of string = ('Discord', 'DiscordCanary', 'DiscordPTB', 'DiscordPhoenix');
+  LOCAL_APP_FOLDERS: array [0 .. 2] of string = ('Discord', 'DiscordCanary', 'DiscordPTB');
 begin
   list.Clear;
   list.Sorted := true;
@@ -331,7 +342,9 @@ begin
         s := reg.ReadString('');
         if s <> '' then
         begin
-          match := TRegEx.match(s, '\A"(.+\\)app-');
+          match := TRegEx.match(s, '\A"(.+\\)(?:app|phoenix)-', [roIgnoreCase]);
+          if not match.Success then
+            match := TRegEx.match(s, '\A"(.+\\)(?:Discord|DiscordCanary|DiscordPTB)\.exe', [roIgnoreCase]);
           if match.Success then
           begin
             s := match.Groups[1].Value;
@@ -345,13 +358,25 @@ begin
   finally
     reg.Free;
   end;
+
+  localAppData := GetEnvironmentVariable('LOCALAPPDATA');
+  if localAppData <> '' then
+  begin
+    localAppData := IncludeTrailingPathDelimiter(localAppData);
+    for app in LOCAL_APP_FOLDERS do
+    begin
+      s := IncludeTrailingPathDelimiter(localAppData + app);
+      if DirectoryExists(s) then
+        list.Add(s);
+    end;
+  end;
 end;
 
 procedure TfrmMain.FindDiscordDirs(list: TStringList);
 var
   baseDirs: TStringList;
   subfolders: TArray<string>;
-  s, subfolder, baseDir: string;
+  s, subfolder, baseDir, prefix: string;
 begin
   baseDirs := TStringList.Create;
   try
@@ -360,13 +385,14 @@ begin
     begin
       if TDirectory.Exists(baseDir) then
       begin
-        subfolders := TDirectory.GetDirectories(baseDir, 'app-*', TSearchOption.soTopDirectoryOnly);
-        for subfolder in subfolders do
+        for prefix in DISCORD_DIR_PREFIXES do
         begin
-          s := IncludeTrailingPathDelimiter(subfolder);
-          if DirHasDiscordExecutable(s) then
+          subfolders := TDirectory.GetDirectories(baseDir, prefix + '*', TSearchOption.soTopDirectoryOnly);
+          for subfolder in subfolders do
           begin
-            list.Add(s);
+            s := IncludeTrailingPathDelimiter(subfolder);
+            if DirHasDiscordExecutable(s) then
+              list.Add(s);
           end;
         end;
       end;
@@ -392,7 +418,7 @@ begin
 
   for dir in list do
   begin
-    match := TRegEx.match(dir, 'app-([\d.]+)');
+    match := TRegEx.match(dir, '(?:app|phoenix)-([\d.]+)', [roIgnoreCase]);
     if not match.Success then
       continue;
     parts := match.Groups[1].Value.Split(['.']);

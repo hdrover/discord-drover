@@ -17,6 +17,18 @@ uses
   Classes,
   DiscordFolders;
 
+const
+  FROM_PROTOCOL_INFO = -1;
+
+type
+  TWinHttpCurrentUserIEProxyConfig = record
+    fAutoDetect: BOOL;
+    lpszAutoConfigUrl: LPWSTR;
+    lpszProxy: LPWSTR;
+    lpszProxyBypass: LPWSTR;
+  end;
+  PWinHttpCurrentUserIEProxyConfig = ^TWinHttpCurrentUserIEProxyConfig;
+
 var
   RealGetFileVersionInfoA: pointer;
   RealGetFileVersionInfoByHandle: pointer;
@@ -36,11 +48,24 @@ var
   RealVerQueryValueA: pointer;
   RealVerQueryValueW: pointer;
 
+  RealCoreUICallComputeMaximumMessageSize, RealCoreUICallCreateConversationHost,
+  RealCoreUICallCreateEndpointHost, RealCoreUICallCreateEndpointHostWithSendPriority,
+  RealCoreUICallGetAddressOfParameterInBuffer, RealCoreUICallReceive, RealCoreUICallSend,
+  RealCoreUICallSendVaList, RealCoreUIConfigureTestHost, RealCoreUIConfigureUserIntegration,
+  RealCoreUICreate, RealCoreUICreateAnonymousStream, RealCoreUICreateEx,
+  RealCoreUIInitializeTestService, RealCoreUIOpenExisting, RealCoreUIRouteToTestRegistrar,
+  RealCoreUIUninitializeTestService, RealCreateDispatcherQueueController,
+  RealCreateDispatcherQueueForCurrentThread, RealDllCanUnloadNow, RealDllGetActivationFactory,
+  RealDllGetClassObject, RealGetDispatcherQueueForCurrentThread, RealMsgBlobCreateShared,
+  RealMsgBlobCreateStack, RealMsgBufferShare, RealMsgRelease, RealMsgStringCreateShared,
+  RealMsgStringCreateStack, RealServiceMain, RealSvchostPushServiceGlobals: pointer;
+
   RealGetEnvironmentVariableW: function(lpName: LPCWSTR; lpBuffer: LPWSTR; nSize: DWORD): DWORD; stdcall;
   RealCreateProcessW: function(lpApplicationName: LPCWSTR; lpCommandLine: LPWSTR;
     lpProcessAttributes, lpThreadAttributes: PSecurityAttributes; bInheritHandles: bool; dwCreationFlags: DWORD;
     lpEnvironment: pointer; lpCurrentDirectory: LPCWSTR; const lpStartupInfo: TStartupInfoW;
     var lpProcessInformation: TProcessInformation): bool; stdcall;
+  RealExitProcess: procedure(uExitCode: UINT); stdcall;
   RealGetCommandLineW: function: LPWSTR; stdcall;
 
   RealSocket: function(af, type_, protocol: integer): TSocket; stdcall;
@@ -52,10 +77,15 @@ var
   RealWSASendTo: function(s: TSocket; lpBuffers: LPWSABUF; dwBufferCount: DWORD; lpNumberOfBytesSent: LPDWORD;
     dwFlags: DWORD; const lpTo: TSockAddr; iTolen: integer; lpOverlapped: LPWSAOVERLAPPED;
     lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+  RealSendTo: function(s: TSocket; const buf; len, flags: integer; to_: PSockAddr; tolen: integer)
+    : integer; stdcall;
   RealSend: function(s: TSocket; const buf; len, flags: integer): integer; stdcall;
   RealRecv: function(s: TSocket; var buf; len, flags: integer): integer; stdcall;
+  RealWinHttpGetIEProxyConfigForCurrentUser: function(pProxyConfig: PWinHttpCurrentUserIEProxyConfig): DWORD; stdcall;
 
+  currentModulePath: string;
   currentProcessDir: string;
+  isPhoenixProcess: boolean;
   sockManager: TSocketManager;
   droverOptions: TDroverOptions;
   proxyValue: TProxyValue;
@@ -146,18 +176,61 @@ asm
   JMP [RealVerQueryValueW]
 end;
 
+procedure MyCoreUICallComputeMaximumMessageSize; asm JMP [RealCoreUICallComputeMaximumMessageSize] end;
+procedure MyCoreUICallCreateConversationHost; asm JMP [RealCoreUICallCreateConversationHost] end;
+procedure MyCoreUICallCreateEndpointHost; asm JMP [RealCoreUICallCreateEndpointHost] end;
+procedure MyCoreUICallCreateEndpointHostWithSendPriority; asm JMP [RealCoreUICallCreateEndpointHostWithSendPriority] end;
+procedure MyCoreUICallGetAddressOfParameterInBuffer; asm JMP [RealCoreUICallGetAddressOfParameterInBuffer] end;
+procedure MyCoreUICallReceive; asm JMP [RealCoreUICallReceive] end;
+procedure MyCoreUICallSend; asm JMP [RealCoreUICallSend] end;
+procedure MyCoreUICallSendVaList; asm JMP [RealCoreUICallSendVaList] end;
+procedure MyCoreUIConfigureTestHost; asm JMP [RealCoreUIConfigureTestHost] end;
+procedure MyCoreUIConfigureUserIntegration; asm JMP [RealCoreUIConfigureUserIntegration] end;
+procedure MyCoreUICreate; asm JMP [RealCoreUICreate] end;
+procedure MyCoreUICreateAnonymousStream; asm JMP [RealCoreUICreateAnonymousStream] end;
+procedure MyCoreUICreateEx; asm JMP [RealCoreUICreateEx] end;
+procedure MyCoreUIInitializeTestService; asm JMP [RealCoreUIInitializeTestService] end;
+procedure MyCoreUIOpenExisting; asm JMP [RealCoreUIOpenExisting] end;
+procedure MyCoreUIRouteToTestRegistrar; asm JMP [RealCoreUIRouteToTestRegistrar] end;
+procedure MyCoreUIUninitializeTestService; asm JMP [RealCoreUIUninitializeTestService] end;
+procedure MyCreateDispatcherQueueController; asm JMP [RealCreateDispatcherQueueController] end;
+procedure MyCreateDispatcherQueueForCurrentThread; asm JMP [RealCreateDispatcherQueueForCurrentThread] end;
+procedure MyDllCanUnloadNow; asm JMP [RealDllCanUnloadNow] end;
+procedure MyDllGetActivationFactory; asm JMP [RealDllGetActivationFactory] end;
+procedure MyDllGetClassObject; asm JMP [RealDllGetClassObject] end;
+procedure MyGetDispatcherQueueForCurrentThread; asm JMP [RealGetDispatcherQueueForCurrentThread] end;
+procedure MyMsgBlobCreateShared; asm JMP [RealMsgBlobCreateShared] end;
+procedure MyMsgBlobCreateStack; asm JMP [RealMsgBlobCreateStack] end;
+procedure MyMsgBufferShare; asm JMP [RealMsgBufferShare] end;
+procedure MyMsgRelease; asm JMP [RealMsgRelease] end;
+procedure MyMsgStringCreateShared; asm JMP [RealMsgStringCreateShared] end;
+procedure MyMsgStringCreateStack; asm JMP [RealMsgStringCreateStack] end;
+procedure MyServiceMain; asm JMP [RealServiceMain] end;
+procedure MySvchostPushServiceGlobals; asm JMP [RealSvchostPushServiceGlobals] end;
+
 function MyGetEnvironmentVariableW(lpName: LPCWSTR; lpBuffer: LPWSTR; nSize: DWORD): DWORD; stdcall;
 var
   s: string;
   newValue: string;
   requiredSize: DWORD;
+  matched: boolean;
 begin
-  if proxyValue.isSpecified then
+  if proxyValue.isSpecified and (lpName <> nil) then
   begin
     s := lpName;
-    if SameText(s, 'http_proxy') or SameText(s, 'https_proxy') then
+    if isPhoenixProcess then
     begin
+      matched := SameText(s, 'http_proxy') or SameText(s, 'https_proxy') or SameText(s, 'all_proxy');
+      newValue := proxyValue.FormatToProxyUrl;
+    end
+    else
+    begin
+      matched := SameText(s, 'http_proxy') or SameText(s, 'https_proxy');
       newValue := proxyValue.FormatToHttpEnv;
+    end;
+
+    if matched then
+    begin
       requiredSize := DWORD(Length(newValue)) + 1;
       if (lpBuffer = nil) or (nSize < requiredSize) then
         exit(requiredSize);
@@ -170,21 +243,51 @@ begin
   result := RealGetEnvironmentVariableW(lpName, lpBuffer, nSize);
 end;
 
+function MyWinHttpGetIEProxyConfigForCurrentUser(pProxyConfig: PWinHttpCurrentUserIEProxyConfig): DWORD; stdcall;
+var
+  proxyStr: string;
+  proxyBuf: PWideChar;
+  byteLen: SIZE_T;
+begin
+  if isPhoenixProcess and proxyValue.isSpecified and (pProxyConfig <> nil) then
+  begin
+    proxyStr := proxyValue.FormatToProxyUrl;
+    byteLen := SIZE_T((Length(proxyStr) + 1) * SizeOf(WideChar));
+    proxyBuf := PWideChar(GlobalAlloc(GPTR, byteLen));
+    if proxyBuf <> nil then
+    begin
+      FillChar(pProxyConfig^, SizeOf(TWinHttpCurrentUserIEProxyConfig), 0);
+      pProxyConfig.fAutoDetect := False;
+      Move(PWideChar(proxyStr)^, proxyBuf^, byteLen);
+      pProxyConfig.lpszProxy := proxyBuf;
+      exit(1);
+    end;
+  end;
+
+  if Assigned(RealWinHttpGetIEProxyConfigForCurrentUser) then
+    result := RealWinHttpGetIEProxyConfigForCurrentUser(pProxyConfig)
+  else
+    result := 0;
+end;
+
 procedure FindDiscordDirs(list: TStringList);
 var
   subdirs: TArray<string>;
-  s, subdir, baseDir: string;
+  s, subdir, baseDir, prefix: string;
 begin
-  baseDir := IncludeTrailingPathDelimiter(ExtractFilePath(ExcludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)))));
+  baseDir := IncludeTrailingPathDelimiter(ExtractFilePath(ExcludeTrailingPathDelimiter(currentProcessDir)));
   if TDirectory.Exists(baseDir) then
   begin
-    subdirs := TDirectory.GetDirectories(baseDir, 'app-*', TSearchOption.soTopDirectoryOnly);
-    for subdir in subdirs do
+    for prefix in DISCORD_DIR_PREFIXES do
     begin
-      s := IncludeTrailingPathDelimiter(subdir);
-      if DirHasDiscordExecutable(s) then
+      subdirs := TDirectory.GetDirectories(baseDir, prefix + '*', TSearchOption.soTopDirectoryOnly);
+      for subdir in subdirs do
       begin
-        list.Add(s);
+        s := IncludeTrailingPathDelimiter(subdir);
+        if DirHasDiscordExecutable(s) then
+        begin
+          list.Add(s);
+        end;
       end;
     end;
   end;
@@ -198,7 +301,10 @@ var
   extraFilenames: TArray<string>;
 begin
   srcOptionsPath := currentProcessDir + OPTIONS_FILENAME;
-  srcDllPath := currentProcessDir + DLL_FILENAME;
+  if currentModulePath <> '' then
+    srcDllPath := currentModulePath
+  else
+    srcDllPath := currentProcessDir + GetTargetDllFilename(isPhoenixProcess);
 
   if not FileExists(srcOptionsPath) or not FileExists(srcDllPath) then
     exit;
@@ -212,7 +318,7 @@ begin
     for dir in dirs do
     begin
       dstOptionsPath := dir + OPTIONS_FILENAME;
-      dstDllPath := dir + DLL_FILENAME;
+      dstDllPath := dir + GetTargetDllFilename(IsPhoenixDir(dir));
 
       if DirHasDiscordExecutable(dir) and not FileExists(dstOptionsPath) and not FileExists(dstDllPath) then
       begin
@@ -241,7 +347,7 @@ begin
 
   appName := ExtractFileName(lpApplicationName);
 
-  if IsDiscordExecutable(appName) or SameText(appName, 'reg.exe') then
+  if IsDiscordExecutable(appName) or SameText(appName, 'reg.exe') or SameText(appName, 'updater_bootstrap.exe') then
     CopyFilesToAllDiscordDirs;
 end;
 
@@ -256,6 +362,16 @@ begin
     bInheritHandles, dwCreationFlags, lpEnvironment, lpCurrentDirectory, lpStartupInfo, lpProcessInformation);
 end;
 
+procedure MyExitProcess(uExitCode: UINT); stdcall;
+begin
+  try
+    CopyFilesToAllDiscordDirs;
+  except
+  end;
+  if Assigned(RealExitProcess) then
+    RealExitProcess(uExitCode);
+end;
+
 procedure BuildCommandLineCache;
 var
   s: string;
@@ -267,7 +383,12 @@ begin
   if proxyValue.isSpecified then
   begin
     if IsDiscordExecutable(ExtractFileName(ParamStr(0))) then
-      s := s + ' --proxy-server=' + proxyValue.FormatToChromeProxy;
+    begin
+      if isPhoenixProcess then
+        s := s + ' --proxy-server=' + proxyValue.FormatToProxyUrl
+      else
+        s := s + ' --proxy-server=' + proxyValue.FormatToChromeProxy;
+    end;
   end;
   commandLineCache := s;
 end;
@@ -280,14 +401,21 @@ end;
 function MySocket(af, type_, protocol: integer): TSocket; stdcall;
 begin
   result := RealSocket(af, type_, protocol);
-  sockManager.Add(result, type_, protocol);
+  if result <> INVALID_SOCKET then
+    sockManager.Add(result, type_, protocol);
 end;
 
 function MyWSASocket(af, type_, protocol: integer; lpProtocolInfo: LPWSAPROTOCOL_INFO; g: GROUP; dwFlags: DWORD)
   : TSocket; stdcall;
 begin
   result := RealWSASocket(af, type_, protocol, lpProtocolInfo, g, dwFlags);
-  sockManager.Add(result, type_, protocol);
+  if result <> INVALID_SOCKET then
+  begin
+    if (type_ = FROM_PROTOCOL_INFO) and (lpProtocolInfo <> nil) then
+      sockManager.Add(result, lpProtocolInfo.iSocketType, lpProtocolInfo.iProtocol)
+    else
+      sockManager.Add(result, type_, protocol);
+  end;
 end;
 
 function AddHttpProxyAuthorizationHeader(socketManagerItem: TSocketManagerItem; lpBuffers: LPWSABUF;
@@ -357,39 +485,52 @@ begin
     lpCompletionRoutine);
 end;
 
-function MyWSASendTo(sock: TSocket; lpBuffers: LPWSABUF; dwBufferCount: DWORD; lpNumberOfBytesSent: LPDWORD;
-  dwFlags: DWORD; const lpTo: TSockAddr; iTolen: integer; lpOverlapped: LPWSAOVERLAPPED;
-  lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+procedure SendUdpBypass(sock: TSocket; payloadLen: integer; toAddr: PSockAddr; toLen: integer);
 var
   payload: byte;
   sockManagerItem: TSocketManagerItem;
   packetData: TBytes;
   packetPath: string;
 begin
-  if sockManager.IsFirstSend(sock, sockManagerItem) then
+  if not sockManager.IsFirstSend(sock, sockManagerItem) then
+    exit;
+
+  if sockManagerItem.isUdp and (toAddr <> nil) and (toLen > 0) and (payloadLen = 74) and Assigned(RealSendTo) then
   begin
-    if sockManagerItem.isUdp and (lpBuffers <> nil) and (dwBufferCount > 0) and (lpBuffers.len = 74) then
+    packetPath := currentProcessDir + PACKET_FILENAME;
+    if FileExists(packetPath) then
     begin
-      packetPath := currentProcessDir + PACKET_FILENAME;
-      if FileExists(packetPath) then
-      begin
-        try
-          packetData := TFile.ReadAllBytes(packetPath);
-          if Length(packetData) > 0 then
-            sendto(sock, packetData[0], Length(packetData), 0, @lpTo, iTolen);
-        except
-        end;
+      try
+        packetData := TFile.ReadAllBytes(packetPath);
+        if Length(packetData) > 0 then
+          RealSendTo(sock, packetData[0], Length(packetData), 0, toAddr, toLen);
+      except
       end;
-      payload := 0;
-      sendto(sock, pointer(@payload)^, 1, 0, @lpTo, iTolen);
-      payload := 1;
-      sendto(sock, pointer(@payload)^, 1, 0, @lpTo, iTolen);
-      Sleep(50);
     end;
+    payload := 0;
+    RealSendTo(sock, payload, 1, 0, toAddr, toLen);
+    payload := 1;
+    RealSendTo(sock, payload, 1, 0, toAddr, toLen);
+    Sleep(50);
   end;
+end;
+
+function MyWSASendTo(sock: TSocket; lpBuffers: LPWSABUF; dwBufferCount: DWORD; lpNumberOfBytesSent: LPDWORD;
+  dwFlags: DWORD; const lpTo: TSockAddr; iTolen: integer; lpOverlapped: LPWSAOVERLAPPED;
+  lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+begin
+  if (lpBuffers <> nil) and (dwBufferCount > 0) then
+    SendUdpBypass(sock, lpBuffers.len, @lpTo, iTolen);
 
   result := RealWSASendTo(sock, lpBuffers, dwBufferCount, lpNumberOfBytesSent, dwFlags, lpTo, iTolen, lpOverlapped,
     lpCompletionRoutine);
+end;
+
+function MySendTo(sock: TSocket; const buf; len, flags: integer; to_: PSockAddr; tolen: integer): integer; stdcall;
+begin
+  SendUdpBypass(sock, len, to_, tolen);
+
+  result := RealSendTo(sock, buf, len, flags, to_, tolen);
 end;
 
 function ConvertHttpToSocks5(socketManagerItem: TSocketManagerItem; const buf; len, flags: integer): boolean;
@@ -465,7 +606,7 @@ var
 begin
   if sockManager.IsFirstSend(sock, sockManagerItem) then
   begin
-    if ConvertHttpToSocks5(sockManagerItem, buf, len, flags) then
+    if (not isPhoenixProcess) and ConvertHttpToSocks5(sockManagerItem, buf, len, flags) then
       exit(len);
   end;
 
@@ -478,6 +619,9 @@ var
   i: integer;
 begin
   result := RealRecv(sock, buf, len, flags);
+
+  if isPhoenixProcess then
+    exit;
 
   if (result > 0) and sockManager.ResetFakeHttpProxyFlag(sock) then
   begin
@@ -509,10 +653,50 @@ begin
   result := IncludeTrailingPathDelimiter(PChar(s));
 end;
 
-procedure LoadOriginalVersionDll;
+procedure LoadOriginalSystemDll;
 var
   hOriginal: THandle;
 begin
+  if SameText(ExtractFileName(currentModulePath), PHOENIX_DLL_FILENAME) then
+  begin
+    hOriginal := LoadLibrary(PChar(GetSystemFolder + PHOENIX_DLL_FILENAME));
+    if hOriginal = 0 then
+      raise Exception.Create('Error.');
+
+    RealCoreUICallComputeMaximumMessageSize := GetProcAddress(hOriginal, 'CoreUICallComputeMaximumMessageSize');
+    RealCoreUICallCreateConversationHost := GetProcAddress(hOriginal, 'CoreUICallCreateConversationHost');
+    RealCoreUICallCreateEndpointHost := GetProcAddress(hOriginal, 'CoreUICallCreateEndpointHost');
+    RealCoreUICallCreateEndpointHostWithSendPriority := GetProcAddress(hOriginal, 'CoreUICallCreateEndpointHostWithSendPriority');
+    RealCoreUICallGetAddressOfParameterInBuffer := GetProcAddress(hOriginal, 'CoreUICallGetAddressOfParameterInBuffer');
+    RealCoreUICallReceive := GetProcAddress(hOriginal, 'CoreUICallReceive');
+    RealCoreUICallSend := GetProcAddress(hOriginal, 'CoreUICallSend');
+    RealCoreUICallSendVaList := GetProcAddress(hOriginal, 'CoreUICallSendVaList');
+    RealCoreUIConfigureTestHost := GetProcAddress(hOriginal, 'CoreUIConfigureTestHost');
+    RealCoreUIConfigureUserIntegration := GetProcAddress(hOriginal, 'CoreUIConfigureUserIntegration');
+    RealCoreUICreate := GetProcAddress(hOriginal, 'CoreUICreate');
+    RealCoreUICreateAnonymousStream := GetProcAddress(hOriginal, 'CoreUICreateAnonymousStream');
+    RealCoreUICreateEx := GetProcAddress(hOriginal, 'CoreUICreateEx');
+    RealCoreUIInitializeTestService := GetProcAddress(hOriginal, 'CoreUIInitializeTestService');
+    RealCoreUIOpenExisting := GetProcAddress(hOriginal, 'CoreUIOpenExisting');
+    RealCoreUIRouteToTestRegistrar := GetProcAddress(hOriginal, 'CoreUIRouteToTestRegistrar');
+    RealCoreUIUninitializeTestService := GetProcAddress(hOriginal, 'CoreUIUninitializeTestService');
+    RealCreateDispatcherQueueController := GetProcAddress(hOriginal, 'CreateDispatcherQueueController');
+    RealCreateDispatcherQueueForCurrentThread := GetProcAddress(hOriginal, 'CreateDispatcherQueueForCurrentThread');
+    RealDllCanUnloadNow := GetProcAddress(hOriginal, 'DllCanUnloadNow');
+    RealDllGetActivationFactory := GetProcAddress(hOriginal, 'DllGetActivationFactory');
+    RealDllGetClassObject := GetProcAddress(hOriginal, 'DllGetClassObject');
+    RealGetDispatcherQueueForCurrentThread := GetProcAddress(hOriginal, 'GetDispatcherQueueForCurrentThread');
+    RealMsgBlobCreateShared := GetProcAddress(hOriginal, 'MsgBlobCreateShared');
+    RealMsgBlobCreateStack := GetProcAddress(hOriginal, 'MsgBlobCreateStack');
+    RealMsgBufferShare := GetProcAddress(hOriginal, 'MsgBufferShare');
+    RealMsgRelease := GetProcAddress(hOriginal, 'MsgRelease');
+    RealMsgStringCreateShared := GetProcAddress(hOriginal, 'MsgStringCreateShared');
+    RealMsgStringCreateStack := GetProcAddress(hOriginal, 'MsgStringCreateStack');
+    RealServiceMain := GetProcAddress(hOriginal, 'ServiceMain');
+    RealSvchostPushServiceGlobals := GetProcAddress(hOriginal, 'SvchostPushServiceGlobals');
+    exit;
+  end;
+
   hOriginal := LoadLibrary(PChar(GetSystemFolder + 'version.dll'));
   if hOriginal = 0 then
     raise Exception.Create('Error.');
@@ -553,29 +737,80 @@ exports
   MyVerLanguageNameA index 14 name 'VerLanguageNameA',
   MyVerLanguageNameW index 15 name 'VerLanguageNameW',
   MyVerQueryValueA index 16 name 'VerQueryValueA',
-  MyVerQueryValueW index 17 name 'VerQueryValueW';
+  MyVerQueryValueW index 17 name 'VerQueryValueW',
+  MyCoreUICallComputeMaximumMessageSize index 18 name 'CoreUICallComputeMaximumMessageSize',
+  MyCoreUICallCreateConversationHost index 19 name 'CoreUICallCreateConversationHost',
+  MyCoreUICallCreateEndpointHost index 20 name 'CoreUICallCreateEndpointHost',
+  MyCoreUICallCreateEndpointHostWithSendPriority index 21 name 'CoreUICallCreateEndpointHostWithSendPriority',
+  MyCoreUICallGetAddressOfParameterInBuffer index 22 name 'CoreUICallGetAddressOfParameterInBuffer',
+  MyCoreUICallReceive index 23 name 'CoreUICallReceive',
+  MyCoreUICallSend index 24 name 'CoreUICallSend',
+  MyCoreUICallSendVaList index 25 name 'CoreUICallSendVaList',
+  MyCoreUIConfigureTestHost index 26 name 'CoreUIConfigureTestHost',
+  MyCoreUIConfigureUserIntegration index 27 name 'CoreUIConfigureUserIntegration',
+  MyCoreUICreate index 28 name 'CoreUICreate',
+  MyCoreUICreateAnonymousStream index 29 name 'CoreUICreateAnonymousStream',
+  MyCoreUICreateEx index 30 name 'CoreUICreateEx',
+  MyCoreUIInitializeTestService index 31 name 'CoreUIInitializeTestService',
+  MyCoreUIOpenExisting index 32 name 'CoreUIOpenExisting',
+  MyCoreUIRouteToTestRegistrar index 33 name 'CoreUIRouteToTestRegistrar',
+  MyCoreUIUninitializeTestService index 34 name 'CoreUIUninitializeTestService',
+  MyCreateDispatcherQueueController index 35 name 'CreateDispatcherQueueController',
+  MyCreateDispatcherQueueForCurrentThread index 36 name 'CreateDispatcherQueueForCurrentThread',
+  MyDllCanUnloadNow index 37 name 'DllCanUnloadNow',
+  MyDllGetActivationFactory index 38 name 'DllGetActivationFactory',
+  MyDllGetClassObject index 39 name 'DllGetClassObject',
+  MyGetDispatcherQueueForCurrentThread index 40 name 'GetDispatcherQueueForCurrentThread',
+  MyMsgBlobCreateShared index 41 name 'MsgBlobCreateShared',
+  MyMsgBlobCreateStack index 42 name 'MsgBlobCreateStack',
+  MyMsgBufferShare index 43 name 'MsgBufferShare',
+  MyMsgRelease index 44 name 'MsgRelease',
+  MyMsgStringCreateShared index 45 name 'MsgStringCreateShared',
+  MyMsgStringCreateStack index 46 name 'MsgStringCreateStack',
+  MyServiceMain index 47 name 'ServiceMain',
+  MySvchostPushServiceGlobals index 48 name 'SvchostPushServiceGlobals';
+
+var
+  hWinHttp: THandle;
+  pWinHttpGetIEProxy: pointer;
 
 begin
-  currentProcessDir := IncludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)));
+  currentModulePath := GetModuleName(HInstance);
+  if currentModulePath <> '' then
+    currentProcessDir := IncludeTrailingPathDelimiter(ExtractFilePath(currentModulePath))
+  else
+    currentProcessDir := IncludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)));
+  isPhoenixProcess := IsPhoenixDir(currentProcessDir);
   sockManager := TSocketManager.Create;
 
   droverOptions := LoadOptions(currentProcessDir + OPTIONS_FILENAME);
 
   proxyValue.ParseFromString(droverOptions.proxy);
 
-  LoadOriginalVersionDll;
+  LoadOriginalSystemDll;
 
   BuildCommandLineCache;
 
   RealGetEnvironmentVariableW := InterceptCreate(@GetEnvironmentVariableW, @MyGetEnvironmentVariableW, nil);
   RealCreateProcessW := InterceptCreate(@CreateProcessW, @MyCreateProcessW, nil);
+  RealExitProcess := InterceptCreate(@ExitProcess, @MyExitProcess, nil);
   RealGetCommandLineW := InterceptCreate(@GetCommandLineW, @MyGetCommandLineW, nil);
 
   RealSocket := InterceptCreate(@socket, @MySocket, nil);
   RealWSASocket := InterceptCreate(@WSASocket, @MyWSASocket, nil);
   RealWSASend := InterceptCreate(@WSASend, @MyWSASend, nil);
   RealWSASendTo := InterceptCreate(@WSASendTo, @MyWSASendTo, nil);
+  RealSendTo := InterceptCreate(@sendto, @MySendTo, nil);
   RealSend := InterceptCreate(@send, @MySend, nil);
   RealRecv := InterceptCreate(@recv, @MyRecv, nil);
+
+  hWinHttp := GetModuleHandle('winhttp.dll');
+  if hWinHttp <> 0 then
+  begin
+    pWinHttpGetIEProxy := GetProcAddress(hWinHttp, 'WinHttpGetIEProxyConfigForCurrentUser');
+    if pWinHttpGetIEProxy <> nil then
+      RealWinHttpGetIEProxyConfigForCurrentUser := InterceptCreate(pWinHttpGetIEProxy,
+        @MyWinHttpGetIEProxyConfigForCurrentUser, nil);
+  end;
 
 end.

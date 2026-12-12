@@ -20,7 +20,7 @@ To uninstall the program and remove all associated files, run `drover.exe` again
 
 ### Manual Installation
 
-If you prefer manual installation, copy the `version.dll` and `drover.ini` files into the folder containing the `Discord.exe` file (not `Update.exe`). The proxy is specified in the `drover.ini` file under the `proxy` parameter.
+If you prefer manual installation, copy the `version.dll` and `drover.ini` files into the folder containing the `Discord.exe` file (not `Update.exe`); for Phoenix (`phoenix-*`) folders, copy `version.dll` renamed to `CoreMessaging.dll`. The `drover.exe` installer handles both automatically. The proxy is specified in the `drover.ini` file under the `proxy` parameter.
 
 ### Example `drover.ini` Configuration:
 
@@ -37,6 +37,7 @@ proxy = http://127.0.0.1:1080
 - Forces Discord to use a specified proxy for TCP connections.
 - Slight interference with UDP traffic for bypassing voice chat restrictions. In Direct mode, no proxy is used, only UDP manipulation is performed.
 - Supports HTTP proxies with authentication (login and password).
+- Works with the standard, Canary, PTB and new Phoenix (`phoenix-*`) Discord clients automatically, with no extra settings.
 - No drivers or system-level modifications are required.
 - Works locally at the process level, offering an alternative to global VPN solutions.
 - Supports Discord Canary and PTB versions in addition to the main version.

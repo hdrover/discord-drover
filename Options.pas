@@ -9,6 +9,7 @@ uses
 
 const
   DLL_FILENAME = 'version.dll';
+  PHOENIX_DLL_FILENAME = 'CoreMessaging.dll';
   OPTIONS_FILENAME = 'drover.ini';
   PACKET_FILENAME = 'drover-packet.bin';
 
@@ -31,11 +32,13 @@ type
     procedure ParseFromString(url: string);
     function FormatToHttpEnv: string;
     function FormatToChromeProxy: string;
+    function FormatToProxyUrl: string;
   end;
 
 function LoadOptions(filename: string): TDroverOptions;
 function SaveOptions(filename: string; opt: TDroverOptions): boolean;
 function GetExtraFilenames(const dir: string; forUninstall: boolean): TArray<string>;
+function GetTargetDllFilename(isPhoenix: boolean): string;
 
 implementation
 
@@ -93,6 +96,17 @@ begin
     result := '';
 end;
 
+function TProxyValue.FormatToProxyUrl: string;
+begin
+  if not isSpecified then
+    exit('');
+
+  result := prot + '://';
+  if isAuth then
+    result := result + login + ':' + password + '@';
+  result := result + host + ':' + IntToStr(port);
+end;
+
 function LoadOptions(filename: string): TDroverOptions;
 var
   f: TIniFile;
@@ -116,6 +130,14 @@ end;
 function GetExtraFilenames(const dir: string; forUninstall: boolean): TArray<string>;
 begin
   result := [PACKET_FILENAME];
+end;
+
+function GetTargetDllFilename(isPhoenix: boolean): string;
+begin
+  if isPhoenix then
+    result := PHOENIX_DLL_FILENAME
+  else
+    result := DLL_FILENAME;
 end;
 
 function SaveOptions(filename: string; opt: TDroverOptions): boolean;

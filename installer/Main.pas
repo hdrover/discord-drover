@@ -119,10 +119,11 @@ var
   opt: TDroverOptions;
   extraFilenames: TArray<string>;
 begin
-  dllPath := currentProcessDir + DLL_FILENAME;
-  if not FileExists(dllPath) then
+  if (not FileExists(currentProcessDir + DLL_FILENAME_X64)) and (not FileExists(currentProcessDir + DLL_FILENAME_X86)) and
+    (not FileExists(currentProcessDir + DLL_FILENAME)) then
   begin
-    Application.MessageBox(PChar(Format('The file ''%s'' is missing.', [DLL_FILENAME])), messageCaption, MB_ICONERROR);
+    Application.MessageBox(PChar(Format('The files ''%s'' and ''%s'' are missing.', [DLL_FILENAME_X64, DLL_FILENAME_X86])),
+      messageCaption, MB_ICONERROR);
     exit;
   end;
 
@@ -155,7 +156,8 @@ begin
         errors.Add(s);
 
       s := dir + DLL_FILENAME;
-      if not SameText(dllPath, s) and not CopyFile(PChar(dllPath), PChar(s), false) then
+      dllPath := DllSourceForDir(currentProcessDir, dir);
+      if (dllPath = '') or (not SameText(dllPath, s) and not CopyFile(PChar(dllPath), PChar(s), false)) then
         errors.Add(s);
 
       for filename in extraFilenames do

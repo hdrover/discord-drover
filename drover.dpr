@@ -325,9 +325,8 @@ var
   extraFilenames: TArray<string>;
 begin
   srcOptionsPath := currentProcessDir + OPTIONS_FILENAME;
-  srcDllPath := currentProcessDir + DLL_FILENAME;
 
-  if not FileExists(srcOptionsPath) or not FileExists(srcDllPath) then
+  if not FileExists(srcOptionsPath) then
     exit;
 
   extraFilenames := GetExtraFilenames(currentProcessDir, false);
@@ -340,8 +339,10 @@ begin
     begin
       dstOptionsPath := dir + OPTIONS_FILENAME;
       dstDllPath := dir + DLL_FILENAME;
+      srcDllPath := DllSourceForDir(currentProcessDir, dir);
 
-      if DirHasDiscordExecutable(dir) and not FileExists(dstOptionsPath) and not FileExists(dstDllPath) then
+      if (srcDllPath <> '') and DirHasDiscordExecutable(dir) and not FileExists(dstOptionsPath) and
+        not FileExists(dstDllPath) then
       begin
         CopyFile(PChar(srcOptionsPath), PChar(dstOptionsPath), true);
         CopyFile(PChar(srcDllPath), PChar(dstDllPath), true);
@@ -372,12 +373,43 @@ begin
     CopyFilesToAllDiscordDirs;
 end;
 
+function ProxySwitch: string;
+begin
+  result := ' --proxy-server=' + proxyValue.FormatToChromeProxy;
+end;
+
+// Discord rebuilds child command lines from its own (hooked) command line, so the switch added for the
+// browser process also reaches the crashpad handler, the updater helper and other non-browser entry
+// points, which fail to parse it. Chromium children take the proxy from the browser process, so the
+// switch is dropped from every child command line.
+procedure StripProxySwitch(lpCommandLine: LPWSTR);
+var
+  s, token: string;
+  p, rest: integer;
+begin
+  if (lpCommandLine = nil) or (not proxyValue.isSpecified) then
+    exit;
+
+  token := ProxySwitch;
+  s := lpCommandLine;
+  p := Pos(token, s);
+  if p = 0 then
+    exit;
+
+  rest := Length(s) - (p - 1 + Length(token));
+  if rest > 0 then
+    Move(s[p + Length(token)], lpCommandLine[p - 1], rest * SizeOf(WideChar));
+
+  lpCommandLine[p - 1 + rest] := #0;
+end;
+
 function MyCreateProcessW(lpApplicationName: LPCWSTR; lpCommandLine: LPWSTR;
   lpProcessAttributes, lpThreadAttributes: PSecurityAttributes; bInheritHandles: bool; dwCreationFlags: DWORD;
   lpEnvironment: pointer; lpCurrentDirectory: LPCWSTR; const lpStartupInfo: TStartupInfoW;
   var lpProcessInformation: TProcessInformation): bool; stdcall;
 begin
   CopyFilesOnCreateProcessIfNeeded(lpApplicationName);
+  StripProxySwitch(lpCommandLine);
 
   result := RealCreateProcessW(lpApplicationName, lpCommandLine, lpProcessAttributes, lpThreadAttributes,
     bInheritHandles, dwCreationFlags, lpEnvironment, lpCurrentDirectory, lpStartupInfo, lpProcessInformation);
@@ -393,8 +425,8 @@ begin
     s := GetCommandLineW;
   if proxyValue.isSpecified then
   begin
-    if IsDiscordExecutable(ExtractFileName(ParamStr(0))) then
-      s := s + ' --proxy-server=' + proxyValue.FormatToChromeProxy;
+    if IsDiscordExecutable(ExtractFileName(ParamStr(0))) and (Pos('--type=', s) = 0) then
+      s := s + ProxySwitch;
   end;
   commandLineCache := s;
 end;

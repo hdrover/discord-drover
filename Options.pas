@@ -5,10 +5,13 @@ interface
 uses
   System.SysUtils,
   System.IniFiles,
-  System.RegularExpressions;
+  System.RegularExpressions,
+  DiscordFolders;
 
 const
   DLL_FILENAME = 'version.dll';
+  DLL_FILENAME_X64 = 'version.x64.dll';
+  DLL_FILENAME_X86 = 'version.x86.dll';
   OPTIONS_FILENAME = 'drover.ini';
   PACKET_FILENAME = 'drover-packet.bin';
 
@@ -36,6 +39,7 @@ type
 function LoadOptions(filename: string): TDroverOptions;
 function SaveOptions(filename: string; opt: TDroverOptions): boolean;
 function GetExtraFilenames(const dir: string; forUninstall: boolean): TArray<string>;
+function DllSourceForDir(const srcDir, discordDir: string): string;
 
 implementation
 
@@ -115,7 +119,31 @@ end;
 
 function GetExtraFilenames(const dir: string; forUninstall: boolean): TArray<string>;
 begin
-  result := [PACKET_FILENAME];
+  result := [PACKET_FILENAME, DLL_FILENAME_X64, DLL_FILENAME_X86];
+end;
+
+// The build of version.dll that a Discord folder can load depends on the bitness of the Discord
+// executable in that folder. Returns the source path to copy from, or an empty string when no
+// build matching that folder is available.
+function DllSourceForDir(const srcDir, discordDir: string): string;
+var
+  isX64: boolean;
+  name: string;
+begin
+  isX64 := DiscordExeIsWin64(discordDir);
+
+  if isX64 then
+    name := DLL_FILENAME_X64
+  else
+    name := DLL_FILENAME_X86;
+
+  if FileExists(srcDir + name) then
+    exit(srcDir + name);
+
+  if FileExists(srcDir + DLL_FILENAME) and (FileIsWin64(srcDir + DLL_FILENAME) = isX64) then
+    exit(srcDir + DLL_FILENAME);
+
+  result := '';
 end;
 
 function SaveOptions(filename: string; opt: TDroverOptions): boolean;

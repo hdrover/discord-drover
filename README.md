@@ -20,7 +20,7 @@ To uninstall the program and remove all associated files, run `drover.exe` again
 
 ### Manual Installation
 
-If you prefer manual installation, copy the `version.dll` and `drover.ini` files into the folder containing the `Discord.exe` file (not `Update.exe`). The proxy is specified in the `drover.ini` file under the `proxy` parameter.
+If you prefer manual installation, copy the `drover.ini` file and the `version.dll` build that matches the bitness of your Discord into the folder containing the `Discord.exe` file (not `Update.exe`): rename `version.x64.dll` (64-bit Discord) or `version.x86.dll` (32-bit Discord) to `version.dll`. A build of the wrong bitness is silently ignored by Discord. The proxy is specified in the `drover.ini` file under the `proxy` parameter.
 
 ### Example `drover.ini` Configuration:
 

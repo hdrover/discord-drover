@@ -41,6 +41,7 @@ Win64/
 # Delphi compiler-generated binaries (safe to delete)
 *.exe
 *.dll
+drover-launcher.bin
 *.bpl
 *.bpi
 *.dcp

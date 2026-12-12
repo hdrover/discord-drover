@@ -20,7 +20,16 @@ To uninstall the program and remove all associated files, run `drover.exe` again
 
 ### Manual Installation
 
-If you prefer manual installation, copy the `version.dll` and `drover.ini` files into the folder containing the `Discord.exe` file (not `Update.exe`). The proxy is specified in the `drover.ini` file under the `proxy` parameter.
+If you prefer manual installation:
+
+1. Exit Discord completely.
+2. Open `%LOCALAPPDATA%\Discord\`.
+3. Rename `Discord.exe` to `Discord_orig.exe`.
+4. Copy `version.dll`, `drover.ini`, and `drover-launcher.bin` into this folder.
+5. Make a copy of `drover-launcher.bin` in the same folder and rename it to `Discord.exe` (keep `drover-launcher.bin` as a backup for updates).
+6. If there are `app-*` subfolders, copy `version.dll` into each of them as well.
+
+The proxy is specified in the `drover.ini` file under the `proxy` parameter.
 
 ### Example `drover.ini` Configuration:
 
@@ -34,6 +43,7 @@ proxy = http://127.0.0.1:1080
 
 ## Features
 
+- Supports both native **Discord Phoenix** (`phoenix-*`) and classic Electron (`app-*`) clients, as well as the new Discord updater.
 - Forces Discord to use a specified proxy for TCP connections.
 - Slight interference with UDP traffic for bypassing voice chat restrictions. In Direct mode, no proxy is used, only UDP manipulation is performed.
 - Supports HTTP proxies with authentication (login and password).

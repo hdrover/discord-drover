@@ -3,14 +3,7 @@ unit Options;
 interface
 
 uses
-  System.SysUtils,
-  System.IniFiles,
-  System.RegularExpressions;
-
-const
-  DLL_FILENAME = 'version.dll';
-  OPTIONS_FILENAME = 'drover.ini';
-  PACKET_FILENAME = 'drover-packet.bin';
+  System.SysUtils;
 
 type
   TDroverOptions = record
@@ -35,9 +28,29 @@ type
 
 function LoadOptions(filename: string): TDroverOptions;
 function SaveOptions(filename: string; opt: TDroverOptions): boolean;
-function GetExtraFilenames(const dir: string; forUninstall: boolean): TArray<string>;
 
 implementation
+
+uses
+  System.IniFiles,
+  System.RegularExpressions;
+
+function PercentEncodeUserInfo(const s: string): string;
+const
+  HEX: array [0 .. 15] of Char = ('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F');
+var
+  b: Byte;
+begin
+  result := '';
+  for b in TEncoding.UTF8.GetBytes(s) do
+  begin
+    if ((b >= Ord('a')) and (b <= Ord('z'))) or ((b >= Ord('A')) and (b <= Ord('Z'))) or
+      ((b >= Ord('0')) and (b <= Ord('9'))) or (b = Ord('-')) or (b = Ord('.')) or (b = Ord('_')) or (b = Ord('~')) then
+      result := result + Char(b)
+    else
+      result := result + '%' + HEX[b shr 4] + HEX[b and $0F];
+  end;
+end;
 
 procedure TProxyValue.ParseFromString(url: string);
 var
@@ -53,7 +66,7 @@ begin
   isSocks5 := false;
   isAuth := false;
 
-  match := TRegEx.match(Trim(url), '\A(?:([a-z\d]+)://)?(?:(.+):(.+)@)?(.+):(\d+)\z', [roIgnoreCase]);
+  match := TRegEx.match(Trim(url), '\A(?:([a-z\d]+)://)?(?:([^:]+):(.+)@)?(.+):(\d+)/?\z', [roIgnoreCase]);
   if not match.Success then
     exit;
 
@@ -81,7 +94,7 @@ begin
 
   result := 'http://';
   if isAuth then
-    result := result + login + ':' + password + '@';
+    result := result + PercentEncodeUserInfo(login) + ':' + PercentEncodeUserInfo(password) + '@';
   result := result + host + ':' + IntToStr(port);
 end;
 
@@ -111,11 +124,6 @@ begin
     end;
   except
   end;
-end;
-
-function GetExtraFilenames(const dir: string; forUninstall: boolean): TArray<string>;
-begin
-  result := [PACKET_FILENAME];
 end;
 
 function SaveOptions(filename: string; opt: TDroverOptions): boolean;

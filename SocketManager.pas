@@ -5,7 +5,7 @@ interface
 uses
   System.SysUtils,
   Winapi.Windows,
-  WinSock,
+  WinSock2,
   SyncObjs;
 
 type
@@ -14,7 +14,9 @@ type
     isTcp: boolean;
     isUdp: boolean;
     hasSent: boolean;
+    udpDiscoveryDone: boolean;
     fakeHttpProxyFlag: boolean;
+    proxyReplyPending: RawByteString;
     createdAt: int64;
   end;
 
@@ -28,9 +30,12 @@ type
     procedure CollectGarbage;
   public
     procedure Add(sock: TSocket; sockType, sockProtocol: integer);
+    procedure Remove(sock: TSocket);
     function IsFirstSend(sock: TSocket; var item: TSocketManagerItem): boolean;
+    function TryMarkUdpDiscovery(sock: TSocket): boolean;
     procedure SetFakeHttpProxyFlag(sock: TSocket);
-    function ResetFakeHttpProxyFlag(sock: TSocket): boolean;
+    function GetProxyReply(sock: TSocket; out pending: RawByteString): boolean;
+    procedure SetProxyReplyPending(sock: TSocket; const pending: RawByteString);
 
     constructor Create;
     destructor Destroy; override;
@@ -71,17 +76,21 @@ begin
 end;
 
 procedure TSocketManager.CollectGarbage;
+const
+  TCP_TTL_MS = 30 * 1000;
+  UDP_TTL_MS = 10 * 60 * 1000;
 var
   i: integer;
-  tick: int64;
+  tick, ttl: int64;
 begin
-  tick := GetTickCount64 - 30000;
+  tick := GetTickCount64;
   for i := High(items) downto 0 do
   begin
-    if items[i].createdAt < tick then
-    begin
+    ttl := TCP_TTL_MS;
+    if items[i].isUdp then
+      ttl := UDP_TTL_MS;
+    if tick - items[i].createdAt > ttl then
       self.DeleteByIndex(i);
-    end;
   end;
 end;
 
@@ -90,11 +99,16 @@ var
   item: TSocketManagerItem;
   i: integer;
 begin
+  if sock = INVALID_SOCKET then
+    exit;
+
   item.sock := sock;
   item.isTcp := (sockType = SOCK_STREAM) and ((sockProtocol = IPPROTO_TCP) or (sockProtocol = 0));
   item.isUdp := (sockType = SOCK_DGRAM) and ((sockProtocol = IPPROTO_UDP) or (sockProtocol = 0));
   item.hasSent := false;
+  item.udpDiscoveryDone := false;
   item.fakeHttpProxyFlag := false;
+  item.proxyReplyPending := '';
   item.createdAt := GetTickCount64;
 
   criticalSection.Enter;
@@ -109,6 +123,20 @@ begin
     end;
 
     items[i] := item;
+  finally
+    criticalSection.Leave;
+  end;
+end;
+
+procedure TSocketManager.Remove(sock: TSocket);
+var
+  i: integer;
+begin
+  criticalSection.Enter;
+  try
+    i := FindIndexBySock(sock);
+    if i >= 0 then
+      DeleteByIndex(i);
   finally
     criticalSection.Leave;
   end;
@@ -132,6 +160,21 @@ begin
   end;
 end;
 
+function TSocketManager.TryMarkUdpDiscovery(sock: TSocket): boolean;
+var
+  i: integer;
+begin
+  criticalSection.Enter;
+  try
+    i := FindIndexBySock(sock);
+    result := (i >= 0) and items[i].isUdp and not items[i].udpDiscoveryDone;
+    if result then
+      items[i].udpDiscoveryDone := true;
+  finally
+    criticalSection.Leave;
+  end;
+end;
+
 procedure TSocketManager.SetFakeHttpProxyFlag(sock: TSocket);
 var
   i: integer;
@@ -140,24 +183,43 @@ begin
   try
     i := FindIndexBySock(sock);
     if i >= 0 then
+    begin
       items[i].fakeHttpProxyFlag := true;
+      items[i].createdAt := GetTickCount64;
+    end;
   finally
     criticalSection.Leave;
   end;
 end;
 
-function TSocketManager.ResetFakeHttpProxyFlag(sock: TSocket): boolean;
+function TSocketManager.GetProxyReply(sock: TSocket; out pending: RawByteString): boolean;
 var
   i: integer;
 begin
   criticalSection.Enter;
   try
     i := FindIndexBySock(sock);
-    if (i = -1) or (not items[i].fakeHttpProxyFlag) then
-      exit(false);
+    result := (i >= 0) and items[i].fakeHttpProxyFlag;
+    if result then
+      pending := items[i].proxyReplyPending;
+  finally
+    criticalSection.Leave;
+  end;
+end;
 
-    items[i].fakeHttpProxyFlag := false;
-    result := true;
+procedure TSocketManager.SetProxyReplyPending(sock: TSocket; const pending: RawByteString);
+var
+  i: integer;
+begin
+  criticalSection.Enter;
+  try
+    i := FindIndexBySock(sock);
+    if i >= 0 then
+    begin
+      items[i].proxyReplyPending := pending;
+      items[i].fakeHttpProxyFlag := pending <> '';
+      items[i].createdAt := GetTickCount64;
+    end;
   finally
     criticalSection.Leave;
   end;

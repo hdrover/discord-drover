@@ -11,7 +11,8 @@ uses
 begin
   Application.Initialize;
   Application.MainFormOnTaskbar := True;
-  Application.Title := 'Drover';
+  Application.Title := 'Discord Drover';
   Application.CreateForm(TfrmMain, frmMain);
   Application.Run;
+
 end.

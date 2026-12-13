@@ -28,6 +28,10 @@ The new native Discord client installs into versioned `phoenix-2.0.*` folders ne
 
 Phoenix runs its voice engine (`discord_media_core.dll`) inside `Discord.exe` and sends voice UDP with `sendto` and `WSASendMsg` rather than `WSASendTo`. Drover hooks all three. If Phoenix starts the engine as a separate `discord_media.exe` process instead, Drover loads itself into that process as well.
 
+**Important:** Phoenix's `Discord.exe` is built with the PE `DependentLoadFlags` bit `LOAD_LIBRARY_SEARCH_SYSTEM32` (`0x0800`) set, which forces `version.dll` to load only from `System32`, so a proxy DLL next to `Discord.exe` is ignored. The installer clears that one bit automatically on **Install** (keeping a `Discord.exe.drover-bak` backup) and restores it on **Uninstall**. If you install manually, you must clear it yourself, or the DLL will never load.
+
+> A Discord update replaces `Discord.exe` and reverts this patch. After an update, run the installer again.
+
 ### Example `drover.ini` Configuration:
 
 ```ini

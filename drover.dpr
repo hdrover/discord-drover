@@ -55,6 +55,15 @@ var
   RealSend: function(s: TSocket; const buf; len, flags: integer): integer; stdcall;
   RealRecv: function(s: TSocket; var buf; len, flags: integer): integer; stdcall;
 
+  // Discord Phoenix (native client): its media engine (discord_media_core.dll, loaded into Discord.exe)
+  // creates UDP sockets with WSASocketW and sends with sendto / WSASendMsg instead of WSASendTo.
+  RealWSASocketW: function(af, type_, protocol: integer; lpProtocolInfo: pointer; g: GROUP; dwFlags: DWORD)
+    : TSocket; stdcall;
+  RealSendTo: function(s: TSocket; buf: pointer; len, flags: integer; addrTo: PSockAddr; toLen: integer)
+    : integer; stdcall;
+  RealWSASendMsg: function(s: TSocket; lpMsg: pointer; dwFlags: DWORD; lpNumberOfBytesSent: LPDWORD;
+    lpOverlapped: LPWSAOVERLAPPED; lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+
   currentProcessDir: string;
   sockManager: TSocketManager;
   droverOptions: TDroverOptions;
@@ -172,22 +181,10 @@ end;
 
 procedure FindDiscordDirs(list: TStringList);
 var
-  subdirs: TArray<string>;
-  s, subdir, baseDir: string;
+  baseDir: string;
 begin
   baseDir := IncludeTrailingPathDelimiter(ExtractFilePath(ExcludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)))));
-  if TDirectory.Exists(baseDir) then
-  begin
-    subdirs := TDirectory.GetDirectories(baseDir, 'app-*', TSearchOption.soTopDirectoryOnly);
-    for subdir in subdirs do
-    begin
-      s := IncludeTrailingPathDelimiter(subdir);
-      if DirHasDiscordExecutable(s) then
-      begin
-        list.Add(s);
-      end;
-    end;
-  end;
+  AddDiscordAppDirs(baseDir, list); // app-1.0.* (Electron) and phoenix-2.0.* (native)
 end;
 
 procedure CopyFilesToAllDiscordDirs;
@@ -245,15 +242,107 @@ begin
     CopyFilesToAllDiscordDirs;
 end;
 
+function GetChildExePath(lpApplicationName: LPCWSTR; lpCommandLine: LPWSTR): string;
+var
+  cmd: string;
+  i: integer;
+begin
+  if lpApplicationName <> nil then
+    exit(lpApplicationName);
+
+  result := '';
+  if lpCommandLine = nil then
+    exit;
+
+  cmd := TrimLeft(string(lpCommandLine));
+  if cmd.StartsWith('"') then
+  begin
+    i := Pos('"', cmd, 2);
+    if i > 0 then
+      result := Copy(cmd, 2, i - 2);
+  end
+  else
+  begin
+    i := Pos(' ', cmd);
+    if i > 0 then
+      result := Copy(cmd, 1, i - 1)
+    else
+      result := cmd;
+  end;
+end;
+
+// Phoenix normally runs its media engine inside Discord.exe (where this DLL is already loaded), but it
+// can also start it out of process as discord_media.exe. That executable does not import version.dll,
+// so the proxy DLL never gets loaded there by itself; load it explicitly into the child instead.
+function ShouldLoadIntoChild(const exePath: string): boolean;
+begin
+  result := SameText(ExtractFileName(exePath), DISCORD_MEDIA_HELPER_FILENAME) and
+    FileExists(currentProcessDir + DLL_FILENAME);
+end;
+
+procedure LoadSelfIntoProcess(hProcess: THandle);
+var
+  dllPath: string;
+  remoteMem, loadLibraryW: pointer;
+  size: NativeUInt;
+  written: NativeUInt;
+  hThread: THandle;
+  threadId: DWORD;
+begin
+  dllPath := GetModuleName(HInstance);
+  size := (Length(dllPath) + 1) * SizeOf(char);
+
+  loadLibraryW := GetProcAddress(GetModuleHandle(kernel32), 'LoadLibraryW');
+  if loadLibraryW = nil then
+    exit;
+
+  remoteMem := VirtualAllocEx(hProcess, nil, size, MEM_COMMIT or MEM_RESERVE, PAGE_READWRITE);
+  if remoteMem = nil then
+    exit;
+
+  if WriteProcessMemory(hProcess, remoteMem, PChar(dllPath), size, written) and (written = size) then
+  begin
+    hThread := CreateRemoteThread(hProcess, nil, 0, TFNThreadStartRoutine(loadLibraryW), remoteMem, 0, threadId);
+    if hThread <> 0 then
+    begin
+      // Free the path buffer only once LoadLibraryW has returned; on timeout leak it (a few bytes).
+      if WaitForSingleObject(hThread, 10000) = WAIT_OBJECT_0 then
+        VirtualFreeEx(hProcess, remoteMem, 0, MEM_RELEASE);
+      CloseHandle(hThread);
+      exit;
+    end;
+  end;
+
+  VirtualFreeEx(hProcess, remoteMem, 0, MEM_RELEASE);
+end;
+
 function MyCreateProcessW(lpApplicationName: LPCWSTR; lpCommandLine: LPWSTR;
   lpProcessAttributes, lpThreadAttributes: PSecurityAttributes; bInheritHandles: bool; dwCreationFlags: DWORD;
   lpEnvironment: pointer; lpCurrentDirectory: LPCWSTR; const lpStartupInfo: TStartupInfoW;
   var lpProcessInformation: TProcessInformation): bool; stdcall;
+var
+  exePath: string;
+  loadIntoChild: boolean;
+  flags: DWORD;
 begin
-  CopyFilesOnCreateProcessIfNeeded(lpApplicationName);
+  // Phoenix's updater may pass lpApplicationName = nil and put the exe only in the command line.
+  exePath := GetChildExePath(lpApplicationName, lpCommandLine);
+  CopyFilesOnCreateProcessIfNeeded(PChar(exePath));
+
+  loadIntoChild := ShouldLoadIntoChild(exePath);
+  flags := dwCreationFlags;
+  if loadIntoChild then
+    flags := flags or CREATE_SUSPENDED;
 
   result := RealCreateProcessW(lpApplicationName, lpCommandLine, lpProcessAttributes, lpThreadAttributes,
-    bInheritHandles, dwCreationFlags, lpEnvironment, lpCurrentDirectory, lpStartupInfo, lpProcessInformation);
+    bInheritHandles, flags, lpEnvironment, lpCurrentDirectory, lpStartupInfo, lpProcessInformation);
+
+  if result and loadIntoChild then
+  begin
+    LoadSelfIntoProcess(lpProcessInformation.hProcess);
+    if (dwCreationFlags and CREATE_SUSPENDED) = 0 then
+      ResumeThread(lpProcessInformation.hThread);
+  end;
 end;
 
 procedure BuildCommandLineCache;
@@ -288,6 +377,16 @@ function MyWSASocket(af, type_, protocol: integer; lpProtocolInfo: LPWSAPROTOCOL
 begin
   result := RealWSASocket(af, type_, protocol, lpProtocolInfo, g, dwFlags);
   sockManager.Add(result, type_, protocol);
+end;
+
+// Rust's std/socket2/mio create every socket through WSASocketW (WSA_FLAG_OVERLAPPED |
+// WSA_FLAG_NO_HANDLE_INHERIT), so this must be hooked for Phoenix's sockets to be tracked.
+function MyWSASocketW(af, type_, protocol: integer; lpProtocolInfo: pointer; g: GROUP; dwFlags: DWORD)
+  : TSocket; stdcall;
+begin
+  result := RealWSASocketW(af, type_, protocol, lpProtocolInfo, g, dwFlags);
+  if result <> INVALID_SOCKET then
+    sockManager.Add(result, type_, protocol);
 end;
 
 function AddHttpProxyAuthorizationHeader(socketManagerItem: TSocketManagerItem; lpBuffers: LPWSABUF;
@@ -357,39 +456,124 @@ begin
     lpCompletionRoutine);
 end;
 
-function MyWSASendTo(sock: TSocket; lpBuffers: LPWSABUF; dwBufferCount: DWORD; lpNumberOfBytesSent: LPDWORD;
-  dwFlags: DWORD; const lpTo: TSockAddr; iTolen: integer; lpOverlapped: LPWSAOVERLAPPED;
-  lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+const
+  // Discord voice UDP IP discovery request: type(2) + length(2) + SSRC(4) + address(64) + port(2).
+  // Both the Electron client and Phoenix (logged as "IP discovery attempts") send it as the first
+  // datagram on a fresh voice socket.
+  IP_DISCOVERY_PACKET_SIZE = 74;
+
+type
+  // WSAMSG from mswsock.h (natural alignment, matches the x86 and x64 C layout).
+  PDroverWSAMsg = ^TDroverWSAMsg;
+
+  TDroverWSAMsg = record
+    name: PSockAddr;
+    namelen: integer;
+    lpBuffers: LPWSABUF;
+    dwBufferCount: DWORD;
+    Control: WSABUF;
+    dwFlags: DWORD;
+  end;
+
+function GetWSABufTotalLength(lpBuffers: LPWSABUF; dwBufferCount: DWORD): UInt64;
+var
+  i: DWORD;
+  p: LPWSABUF;
+begin
+  result := 0;
+  if lpBuffers = nil then
+    exit;
+  p := lpBuffers;
+  for i := 1 to dwBufferCount do
+  begin
+    Inc(result, p.len);
+    Inc(p);
+  end;
+end;
+
+// Sends drover-packet.bin (if present) and the two 1-byte datagrams in front of the first UDP datagram
+// of a socket. Always goes through the original (unhooked) sendto, so it never re-enters the hooks and
+// never touches the caller's overlapped I/O: these are plain synchronous sends on a datagram socket,
+// which queue no IOCP completion, so Rust/tokio's completion bookkeeping is unaffected.
+procedure SendUdpPrelude(sock: TSocket; addrTo: PSockAddr; toLen: integer);
 var
   payload: byte;
-  sockManagerItem: TSocketManagerItem;
   packetData: TBytes;
   packetPath: string;
+  sendToProc: function(s: TSocket; buf: pointer; len, flags: integer; addrTo: PSockAddr; toLen: integer)
+    : integer; stdcall;
+begin
+  sendToProc := RealSendTo;
+  if not Assigned(sendToProc) then
+    @sendToProc := GetProcAddress(GetModuleHandle('ws2_32.dll'), 'sendto');
+  if not Assigned(sendToProc) then
+    exit;
+
+  // addrTo = nil is valid for a connect()ed UDP socket: the datagrams then go to the connected peer.
+  if addrTo = nil then
+    toLen := 0;
+
+  packetPath := currentProcessDir + PACKET_FILENAME;
+  if FileExists(packetPath) then
+  begin
+    try
+      packetData := TFile.ReadAllBytes(packetPath);
+      if Length(packetData) > 0 then
+        sendToProc(sock, @packetData[0], Length(packetData), 0, addrTo, toLen);
+    except
+    end;
+  end;
+  payload := 0;
+  sendToProc(sock, @payload, 1, 0, addrTo, toLen);
+  payload := 1;
+  sendToProc(sock, @payload, 1, 0, addrTo, toLen);
+  Sleep(50);
+end;
+
+procedure HandleUdpSend(sock: TSocket; totalLen: UInt64; addrTo: PSockAddr; toLen: integer);
+var
+  sockManagerItem: TSocketManagerItem;
 begin
   if sockManager.IsFirstSend(sock, sockManagerItem) then
   begin
-    if sockManagerItem.isUdp and (lpBuffers <> nil) and (dwBufferCount > 0) and (lpBuffers.len = 74) then
-    begin
-      packetPath := currentProcessDir + PACKET_FILENAME;
-      if FileExists(packetPath) then
-      begin
-        try
-          packetData := TFile.ReadAllBytes(packetPath);
-          if Length(packetData) > 0 then
-            sendto(sock, packetData[0], Length(packetData), 0, @lpTo, iTolen);
-        except
-        end;
-      end;
-      payload := 0;
-      sendto(sock, pointer(@payload)^, 1, 0, @lpTo, iTolen);
-      payload := 1;
-      sendto(sock, pointer(@payload)^, 1, 0, @lpTo, iTolen);
-      Sleep(50);
-    end;
+    if sockManagerItem.isUdp and (totalLen = IP_DISCOVERY_PACKET_SIZE) then
+      SendUdpPrelude(sock, addrTo, toLen);
   end;
+end;
+
+function MyWSASendTo(sock: TSocket; lpBuffers: LPWSABUF; dwBufferCount: DWORD; lpNumberOfBytesSent: LPDWORD;
+  dwFlags: DWORD; const lpTo: TSockAddr; iTolen: integer; lpOverlapped: LPWSAOVERLAPPED;
+  lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+begin
+  // Electron client (discord_voice.node)
+  HandleUdpSend(sock, GetWSABufTotalLength(lpBuffers, dwBufferCount), @lpTo, iTolen);
 
   result := RealWSASendTo(sock, lpBuffers, dwBufferCount, lpNumberOfBytesSent, dwFlags, lpTo, iTolen, lpOverlapped,
     lpCompletionRoutine);
+end;
+
+function MySendTo(sock: TSocket; buf: pointer; len, flags: integer; addrTo: PSockAddr; toLen: integer)
+  : integer; stdcall;
+begin
+  // Phoenix (discord_media_core.dll); also Rust std::net::UdpSocket::send_to
+  if len >= 0 then
+    HandleUdpSend(sock, UInt64(len), addrTo, toLen);
+
+  result := RealSendTo(sock, buf, len, flags, addrTo, toLen);
+end;
+
+function MyWSASendMsg(sock: TSocket; lpMsg: pointer; dwFlags: DWORD; lpNumberOfBytesSent: LPDWORD;
+  lpOverlapped: LPWSAOVERLAPPED; lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+var
+  msg: PDroverWSAMsg;
+begin
+  // Phoenix (discord_media_core.dll, Rust UDP transport). The payload is read here, at call time,
+  // before the (possibly overlapped) send is queued, so overlapped/IOCP callers are handled the same way.
+  msg := lpMsg;
+  if msg <> nil then
+    HandleUdpSend(sock, GetWSABufTotalLength(msg.lpBuffers, msg.dwBufferCount), msg.name, msg.namelen);
+
+  result := RealWSASendMsg(sock, lpMsg, dwFlags, lpNumberOfBytesSent, lpOverlapped, lpCompletionRoutine);
 end;
 
 function ConvertHttpToSocks5(socketManagerItem: TSocketManagerItem; const buf; len, flags: integer): boolean;
@@ -577,5 +761,13 @@ begin
   RealWSASendTo := InterceptCreate(@WSASendTo, @MyWSASendTo, nil);
   RealSend := InterceptCreate(@send, @MySend, nil);
   RealRecv := InterceptCreate(@recv, @MyRecv, nil);
+
+  // Discord Phoenix (native Rust client). Hooks are installed on the ws2_32 exports themselves, so they
+  // also catch calls made from discord_media_core.dll, which Phoenix loads into Discord.exe.
+  // If the Delphi WSASocket import above already resolves to WSASocketW, DDetours chains the two hooks;
+  // TSocketManager.Add is idempotent per socket, so the double registration is harmless.
+  RealWSASocketW := InterceptCreate('ws2_32.dll', 'WSASocketW', @MyWSASocketW, nil);
+  RealSendTo := InterceptCreate('ws2_32.dll', 'sendto', @MySendTo, nil);
+  RealWSASendMsg := InterceptCreate('ws2_32.dll', 'WSASendMsg', @MyWSASendMsg, nil);
 
 end.

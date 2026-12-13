@@ -22,6 +22,12 @@ To uninstall the program and remove all associated files, run `drover.exe` again
 
 If you prefer manual installation, copy the `version.dll` and `drover.ini` files into the folder containing the `Discord.exe` file (not `Update.exe`). The proxy is specified in the `drover.ini` file under the `proxy` parameter.
 
+### Discord Phoenix (native client)
+
+The new native Discord client installs into versioned `phoenix-2.0.*` folders next to the old `app-1.0.*` ones, for example `%LOCALAPPDATA%\Discord\phoenix-2.0.101321\`. The installer finds these folders automatically. For a manual install, copy the files into the `phoenix-2.0.*` folder that contains `Discord.exe`. Do not use the `%LOCALAPPDATA%\Discord\phoenix\` folder: it only holds Phoenix's data, and the DLL is never loaded from there.
+
+Phoenix runs its voice engine (`discord_media_core.dll`) inside `Discord.exe` and sends voice UDP with `sendto` and `WSASendMsg` rather than `WSASendTo`. Drover hooks all three. If Phoenix starts the engine as a separate `discord_media.exe` process instead, Drover loads itself into that process as well.
+
 ### Example `drover.ini` Configuration:
 
 ```ini

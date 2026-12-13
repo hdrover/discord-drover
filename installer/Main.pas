@@ -331,7 +331,8 @@ begin
         s := reg.ReadString('');
         if s <> '' then
         begin
-          match := TRegEx.match(s, '\A"(.+\\)app-');
+          // Legacy: "...\Discord\app-1.0.x\Discord.exe"; Phoenix: "...\Discord\Discord.exe" (launcher stub)
+          match := TRegEx.match(s, '\A"(.+?\\)(?:app-|phoenix-|Discord(?:PTB|Canary)?\.exe")', [roIgnoreCase]);
           if match.Success then
           begin
             s := match.Groups[1].Value;
@@ -350,27 +351,13 @@ end;
 procedure TfrmMain.FindDiscordDirs(list: TStringList);
 var
   baseDirs: TStringList;
-  subfolders: TArray<string>;
-  s, subfolder, baseDir: string;
+  baseDir: string;
 begin
   baseDirs := TStringList.Create;
   try
     FindDiscordBaseDirs(baseDirs);
     for baseDir in baseDirs do
-    begin
-      if TDirectory.Exists(baseDir) then
-      begin
-        subfolders := TDirectory.GetDirectories(baseDir, 'app-*', TSearchOption.soTopDirectoryOnly);
-        for subfolder in subfolders do
-        begin
-          s := IncludeTrailingPathDelimiter(subfolder);
-          if DirHasDiscordExecutable(s) then
-          begin
-            list.Add(s);
-          end;
-        end;
-      end;
-    end;
+      AddDiscordAppDirs(baseDir, list); // app-1.0.* (Electron) and phoenix-2.0.* (native)
   finally
     baseDirs.Free;
   end;
@@ -392,7 +379,7 @@ begin
 
   for dir in list do
   begin
-    match := TRegEx.match(dir, 'app-([\d.]+)');
+    match := TRegEx.match(dir, DISCORD_APP_DIR_VERSION_REGEX);
     if not match.Success then
       continue;
     parts := match.Groups[1].Value.Split(['.']);

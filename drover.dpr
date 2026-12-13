@@ -683,6 +683,7 @@ exports
   MyVerQueryValueW index 17 name 'VerQueryValueW';
 
 begin
+  IsMultiThread := True;
   currentProcessDir := IncludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)));
   sockManager := TSocketManager.Create;
 

@@ -143,6 +143,7 @@
         </DCCReference>
         <DCCReference Include="..\Options.pas"/>
         <DCCReference Include="..\DiscordFolders.pas"/>
+        <DCCReference Include="..\PhoenixPatch.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

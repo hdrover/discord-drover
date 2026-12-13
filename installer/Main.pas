@@ -5,7 +5,7 @@ interface
 uses
   Winapi.Windows, Winapi.Messages, System.SysUtils, System.Variants, System.Classes, Vcl.Graphics,
   Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.StdCtrls, Vcl.ExtCtrls, System.Win.Registry, System.RegularExpressions,
-  System.IOUtils, Options, TlHelp32, Vcl.Menus, ShellApi, DiscordFolders;
+  System.IOUtils, Options, TlHelp32, Vcl.Menus, ShellApi, DiscordFolders, PhoenixPatch;
 
 type
   TVersion = array [0 .. 3] of integer;
@@ -118,6 +118,7 @@ var
   TaskDialog: TTaskDialog;
   opt: TDroverOptions;
   extraFilenames: TArray<string>;
+  patchChanged: boolean;
 begin
   dllPath := currentProcessDir + DLL_FILENAME;
   if not FileExists(dllPath) then
@@ -166,6 +167,10 @@ begin
         then
           errors.Add(dstPath);
       end;
+
+      // Phoenix (native client) ignores a proxy version.dll unless its DependentLoadFlags bit is cleared.
+      if not PatchDiscordExeInDir(dir, patchChanged) then
+        errors.Add(dir + ' (could not patch Discord.exe)');
     end;
 
     if errors.Count > 0 then
@@ -208,12 +213,18 @@ begin
   try
     FindDiscordDirs(dirs);
     for dir in dirs do
+    begin
+      // Restore the original Discord.exe before removing Drover's files.
+      if not RestoreDiscordExeInDir(dir) then
+        errors.Add(dir + ' (could not restore Discord.exe)');
+
       for filename in [OPTIONS_FILENAME, DLL_FILENAME] + GetExtraFilenames(dir, true) do
       begin
         s := dir + filename;
         if FileExists(s) and (not DeleteFile(s)) then
           errors.Add(s);
       end;
+    end;
 
     if errors.Count > 0 then
     begin
@@ -331,7 +342,8 @@ begin
         s := reg.ReadString('');
         if s <> '' then
         begin
-          match := TRegEx.match(s, '\A"(.+\\)app-');
+          // Legacy: "...\Discord\app-1.0.x\Discord.exe"; Phoenix: "...\Discord\Discord.exe" (launcher stub)
+          match := TRegEx.match(s, '\A"(.+?\\)(?:app-|phoenix-|Discord(?:PTB|Canary)?\.exe")', [roIgnoreCase]);
           if match.Success then
           begin
             s := match.Groups[1].Value;
@@ -350,27 +362,13 @@ end;
 procedure TfrmMain.FindDiscordDirs(list: TStringList);
 var
   baseDirs: TStringList;
-  subfolders: TArray<string>;
-  s, subfolder, baseDir: string;
+  baseDir: string;
 begin
   baseDirs := TStringList.Create;
   try
     FindDiscordBaseDirs(baseDirs);
     for baseDir in baseDirs do
-    begin
-      if TDirectory.Exists(baseDir) then
-      begin
-        subfolders := TDirectory.GetDirectories(baseDir, 'app-*', TSearchOption.soTopDirectoryOnly);
-        for subfolder in subfolders do
-        begin
-          s := IncludeTrailingPathDelimiter(subfolder);
-          if DirHasDiscordExecutable(s) then
-          begin
-            list.Add(s);
-          end;
-        end;
-      end;
-    end;
+      AddDiscordAppDirs(baseDir, list); // app-1.0.* (Electron) and phoenix-2.0.* (native)
   finally
     baseDirs.Free;
   end;
@@ -392,7 +390,7 @@ begin
 
   for dir in list do
   begin
-    match := TRegEx.match(dir, 'app-([\d.]+)');
+    match := TRegEx.match(dir, DISCORD_APP_DIR_VERSION_REGEX);
     if not match.Success then
       continue;
     parts := match.Groups[1].Value.Split(['.']);

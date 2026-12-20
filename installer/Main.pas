@@ -26,6 +26,7 @@ type
     lLogin: TLabel;
     lPassword: TLabel;
     rbDirect: TRadioButton;
+    cbUdp: TCheckBox;
     procedure FormCreate(Sender: TObject);
     procedure FormShow(Sender: TObject);
     procedure btnInstallClick(Sender: TObject);
@@ -48,7 +49,7 @@ type
     function ShowRunFromDiscordFolderMessage(baseDirs: TStringList): boolean;
     procedure ProcessProxyTypeRadioButtonValue;
     procedure ProcessAuthCheckBoxValue;
-    function ValidateAndPrepareProxySettings(var url: string): boolean;
+    function ValidateAndPrepareProxySettings(var opt: TDroverOptions): boolean;
   public
     { Public declarations }
   end;
@@ -95,6 +96,7 @@ begin
   cbAuth.Checked := proxyValue.isAuth;
   eLogin.Text := proxyValue.login;
   ePassword.Text := proxyValue.password;
+  cbUdp.Checked := opt.proxyUdp;
 
   ProcessProxyTypeRadioButtonValue;
 end;
@@ -240,7 +242,7 @@ begin
     exit;
   end;
 
-  if not ValidateAndPrepareProxySettings(opt.proxy) then
+  if not ValidateAndPrepareProxySettings(opt) then
     exit;
 
   if ShowDiscordRunningMessage then
@@ -523,6 +525,7 @@ begin
   ePort.Enabled := b;
   lPort.Enabled := b;
   cbAuth.Enabled := b;
+  cbUdp.Enabled := rbSocks.Checked;
 
   ProcessAuthCheckBoxValue;
 end;
@@ -538,16 +541,16 @@ begin
   lPassword.Enabled := b;
 end;
 
-function TfrmMain.ValidateAndPrepareProxySettings(var url: string): boolean;
+function TfrmMain.ValidateAndPrepareProxySettings(var opt: TDroverOptions): boolean;
 const
   PROTO_SOCKS5 = 'socks5';
 var
   s: string;
-  isAuth: boolean;
+  isAuth, isUdp, isIPv6: boolean;
   proto, host, login, password: string;
   port: integer;
 begin
-  url := '';
+  opt := Default (TDroverOptions);
 
   if rbDirect.Checked then
     exit(true);
@@ -561,20 +564,26 @@ begin
     proto := PROTO_SOCKS5;
 
   host := Trim(eHost.Text);
+  isIPv6 := host.StartsWith('[') and host.EndsWith(']');
   port := StrToIntDef(Trim(ePort.Text), 0);
   isAuth := cbAuth.Checked;
   login := Trim(eLogin.Text);
   password := Trim(ePassword.Text);
+  isUdp := cbUdp.Enabled and cbUdp.Checked;
 
   if proto = '' then
   begin
     ShowError('Protocol is not specified.');
     exit;
   end;
-  if (host = '') or (LastDelimiter('/@ ', host) > 0) or
-    ((Pos(':', host) > 0) and not((host[1] = '[') and (host[Length(host)] = ']'))) then
+  if (host = '') or (LastDelimiter('/@ '#9, host) > 0) or ((Pos(':', host) > 0) and not isIPv6) then
   begin
     ShowError('Invalid host specified.');
+    exit;
+  end;
+  if isUdp and isIPv6 then
+  begin
+    ShowError('Voice and video can only go through a proxy with an IPv4 address or a host name.');
     exit;
   end;
   if (port < 1) or (port > 65535) then
@@ -608,7 +617,8 @@ begin
     s := s + login + ':' + password + '@';
   s := s + host + ':' + IntToStr(port);
 
-  url := s;
+  opt.proxy := s;
+  opt.proxyUdp := isUdp;
 
   result := true;
 end;

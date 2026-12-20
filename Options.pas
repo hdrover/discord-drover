@@ -8,6 +8,7 @@ uses
 type
   TDroverOptions = record
     proxy: string;
+    proxyUdp: boolean;
   end;
 
   TProxyValue = record
@@ -118,6 +119,7 @@ begin
       with f do
       begin
         result.proxy := ReadString('drover', 'proxy', '');
+        result.proxyUdp := ReadBool('drover', 'proxy-udp', false);
       end;
     finally
       f.Free;
@@ -136,6 +138,7 @@ begin
       Rewrite(f);
       WriteLn(f, '[drover]');
       WriteLn(f, Trim('proxy = ' + opt.proxy));
+      WriteLn(f, 'proxy-udp = ', Ord(opt.proxyUdp));
     finally
       CloseFile(f);
     end;

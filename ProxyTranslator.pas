@@ -27,6 +27,11 @@ procedure AddHttpProxyAuthorizationHeaderInPlace(const proxyValue: TProxyValue; 
 function TryRecvProxyReply(sockManager: TSocketManager; sock: TSocket; realRecv: TRealRecvFn; var buf;
   len, flags: integer; out res: integer): boolean;
 
+// MSG_PEEK requires wantLen = 1
+function RecvExactSync(sock: TSocket; realRecv: TRealRecvFn; pBuf: PByte; wantLen: integer; deadline: Int64;
+  flags: integer = 0): boolean;
+function SendWhole(sock: TSocket; realSend: TRealSendFn; const data: RawByteString; flags: integer): boolean;
+
 implementation
 
 uses
@@ -108,9 +113,8 @@ begin
   result := rc > 0;
 end;
 
-// MSG_PEEK requires wantLen = 1
 function RecvExactSync(sock: TSocket; realRecv: TRealRecvFn; pBuf: PByte; wantLen: integer; deadline: Int64;
-  flags: integer = 0): boolean;
+  flags: integer): boolean;
 var
   got, rc: integer;
 begin

@@ -8,7 +8,7 @@ object frmMain: TfrmMain
   BorderIcons = [biSystemMenu, biMinimize]
   BorderStyle = bsSingle
   Caption = 'Discord Drover'
-  ClientHeight = 520
+  ClientHeight = 590
   ClientWidth = 520
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
@@ -119,7 +119,7 @@ object frmMain: TfrmMain
   end
   object btnInstall: TButton
     Left = 20
-    Top = 450
+    Top = 520
     Width = 230
     Height = 50
     Margins.Left = 6
@@ -127,12 +127,12 @@ object frmMain: TfrmMain
     Margins.Right = 6
     Margins.Bottom = 6
     Caption = 'Install'
-    TabOrder = 6
+    TabOrder = 7
     OnClick = btnInstallClick
   end
   object btnUninstall: TButton
     Left = 270
-    Top = 450
+    Top = 520
     Width = 230
     Height = 50
     Margins.Left = 6
@@ -140,7 +140,7 @@ object frmMain: TfrmMain
     Margins.Right = 6
     Margins.Bottom = 6
     Caption = 'Uninstall'
-    TabOrder = 7
+    TabOrder = 8
     OnClick = btnUninstallClick
   end
   object eHost: TEdit
@@ -200,6 +200,21 @@ object frmMain: TfrmMain
     Margins.Right = 6
     Margins.Bottom = 6
     TabOrder = 5
+  end
+  object cbUdp: TCheckBox
+    Left = 20
+    Top = 440
+    Width = 480
+    Height = 40
+    Hint = 'Needs a SOCKS5 proxy with UDP support; otherwise calls fail.'
+    Margins.Left = 6
+    Margins.Top = 6
+    Margins.Right = 6
+    Margins.Bottom = 6
+    Caption = 'Voice and video through the proxy (UDP)'
+    ParentShowHint = False
+    ShowHint = True
+    TabOrder = 6
   end
   object MainMenu: TMainMenu
     Left = 416

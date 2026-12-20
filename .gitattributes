@@ -4,3 +4,7 @@
 *.dfm text eol=crlf
 *.inc text eol=crlf
 *.ini text eol=crlf
+*.ps1 text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.md text eol=lf

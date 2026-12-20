@@ -11,7 +11,8 @@ uses
   DiscordFolders,
   Winapi.WinHTTP,
   Injector,
-  ProxyTranslator;
+  ProxyTranslator,
+  UdpProxy;
 
 const
   INTERNET_SETTINGS_KEY = '\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
@@ -67,6 +68,12 @@ var
   RealSend: function(s: TSocket; const buf; len, flags: integer): integer; stdcall;
   RealRecv: function(s: TSocket; var buf; len, flags: integer): integer; stdcall;
   RealCloseSocket: function(s: TSocket): integer; stdcall;
+  RealRecvFrom: TRecvFromFunc;
+  RealWSARecvFrom: TWSARecvFromFunc;
+  RealWSADuplicateSocketW: function(s: TSocket; dwProcessId: DWORD; var lpProtocolInfo: WSAPROTOCOL_INFOW)
+    : integer; stdcall;
+  RealWSAIoctl: TWSAIoctlFunc;
+  RealWSARecvMsg: TWSARecvMsgFunc;
 
   dllFullPath: string;
   dllDir: string;
@@ -77,6 +84,8 @@ var
   proxyValue: TProxyValue;
   commandLineCache: string;
   guardMutex: THandle;
+  udpRelay: TUdpProxy;
+  previousDllProc: TDLLProcEx;
 
 procedure MyGetFileVersionInfoA;
 asm
@@ -439,6 +448,8 @@ function MySocket(af, type_, protocol: integer): TSocket; stdcall;
 begin
   result := RealSocket(af, type_, protocol);
   sockManager.Add(result, type_, protocol);
+  if udpRelay <> nil then
+    udpRelay.OnSocketCreated(result);
 end;
 
 function MyWSASocket(af, type_, protocol: integer; lpProtocolInfo: LPWSAPROTOCOL_INFO; g: GROUP; dwFlags: DWORD)
@@ -446,11 +457,22 @@ function MyWSASocket(af, type_, protocol: integer; lpProtocolInfo: LPWSAPROTOCOL
 begin
   result := RealWSASocket(af, type_, protocol, lpProtocolInfo, g, dwFlags);
   sockManager.Add(result, type_, protocol);
+  if udpRelay <> nil then
+    udpRelay.OnSocketCreated(result, lpProtocolInfo);
+end;
+
+function MyWSADuplicateSocketW(s: TSocket; dwProcessId: DWORD; var lpProtocolInfo: WSAPROTOCOL_INFOW): integer; stdcall;
+begin
+  result := RealWSADuplicateSocketW(s, dwProcessId, lpProtocolInfo);
+  if (result = 0) and (udpRelay <> nil) then
+    udpRelay.OnSocketDuplicated(s, dwProcessId, lpProtocolInfo);
 end;
 
 function MyCloseSocket(sock: TSocket): integer; stdcall;
 begin
   sockManager.Remove(sock);
+  if udpRelay <> nil then
+    udpRelay.OnCloseSocket(sock);
   result := RealCloseSocket(sock);
 end;
 
@@ -550,7 +572,7 @@ var
   packetData: TBytes;
   packetPath: string;
 begin
-  if (Copy(data, 1, 4) <> #$00#$01#$00#$46) or not sockManager.TryMarkUdpDiscovery(sock) then
+  if (udpRelay <> nil) or (Copy(data, 1, 4) <> #$00#$01#$00#$46) or not sockManager.TryMarkUdpDiscovery(sock) then
     exit;
 
   packetPath := ResolveConfigFilePath(PACKET_FILENAME);
@@ -576,6 +598,10 @@ function MyWSASendTo(sock: TSocket; lpBuffers: LPWSABUF; dwBufferCount: DWORD; l
   dwFlags: DWORD; const lpTo: TSockAddr; iTolen: integer; lpOverlapped: LPWSAOVERLAPPED;
   lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
 begin
+  if (udpRelay <> nil) and udpRelay.HandleWSASendTo(sock, lpBuffers, dwBufferCount, lpNumberOfBytesSent, dwFlags, @lpTo,
+    iTolen, lpOverlapped, lpCompletionRoutine, result) then
+    exit;
+
   if CalculateWSABufsTotalLen(lpBuffers, dwBufferCount) = 74 then
     DoUdpDiscovery(sock, GatherWSABufs(lpBuffers, dwBufferCount), @lpTo, iTolen);
 
@@ -587,6 +613,9 @@ function MySendTo(sock: TSocket; const buf; len, flags: integer; toAddr: PSockAd
 var
   header: RawByteString;
 begin
+  if (udpRelay <> nil) and udpRelay.HandleSendTo(sock, @buf, len, flags, toAddr, tolen, result) then
+    exit;
+
   if (@buf <> nil) and (len = 74) then
   begin
     SetString(header, PAnsiChar(@buf), 4);
@@ -596,13 +625,73 @@ begin
   result := RealSendTo(sock, buf, len, flags, toAddr, tolen);
 end;
 
+function MyRecvFrom(sock: TSocket; buf: pointer; len, flags: integer; from: PSockAddr; fromlen: PInteger)
+  : integer; stdcall;
+begin
+  if (udpRelay <> nil) and udpRelay.HandleRecvFrom(sock, buf, len, flags, from, fromlen, result) then
+    exit;
+  result := RealRecvFrom(sock, buf, len, flags, from, fromlen);
+end;
+
+function MyWSARecvFrom(sock: TSocket; lpBuffers: LPWSABUF; dwBufferCount: DWORD; lpNumberOfBytesRecvd: PDWORD;
+  lpFlags: PDWORD; lpFrom: PSockAddr; lpFromlen: PInteger; lpOverlapped: LPWSAOVERLAPPED;
+  lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+begin
+  if (udpRelay <> nil) and udpRelay.HandleWSARecvFrom(sock, lpBuffers, dwBufferCount, lpNumberOfBytesRecvd, lpFlags,
+    lpFrom, lpFromlen, lpOverlapped, result) then
+    exit;
+  result := RealWSARecvFrom(sock, lpBuffers, dwBufferCount, lpNumberOfBytesRecvd, lpFlags, lpFrom, lpFromlen,
+    lpOverlapped, lpCompletionRoutine);
+end;
+
 function MyWSASendMsg(sock: TSocket; lpMsg: LPWSAMSG; dwFlags: DWORD; lpNumberOfBytesSent: PDWORD;
   lpOverlapped: LPWSAOVERLAPPED; lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
 begin
+  if (udpRelay <> nil) and udpRelay.HandleWSASendMsg(sock, lpMsg, dwFlags, lpNumberOfBytesSent, lpOverlapped,
+    lpCompletionRoutine, result) then
+    exit;
+
   if (lpMsg <> nil) and (CalculateWSABufsTotalLen(lpMsg.lpBuffers, lpMsg.dwBufferCount) = 74) then
     DoUdpDiscovery(sock, GatherWSABufs(lpMsg.lpBuffers, lpMsg.dwBufferCount), PSockAddr(lpMsg.name), lpMsg.namelen);
 
   result := RealWSASendMsg(sock, lpMsg, dwFlags, lpNumberOfBytesSent, lpOverlapped, lpCompletionRoutine);
+end;
+
+function MyWSARecvMsg(s: TSocket; lpMsg: LPWSAMSG; lpdwNumberOfBytesRecvd: PDWORD; lpOverlapped: LPWSAOVERLAPPED;
+  lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+begin
+  if (udpRelay <> nil) and udpRelay.HandleWSARecvMsg(s, lpMsg, lpdwNumberOfBytesRecvd, lpOverlapped, RealWSARecvMsg,
+    result) then
+    exit;
+  result := RealWSARecvMsg(s, lpMsg, lpdwNumberOfBytesRecvd, lpOverlapped, lpCompletionRoutine);
+end;
+
+// Intercept extension pointers that would bypass export hooks. RealWSASendMsg (ws2_32) works across
+// providers; WSARecvMsg is provider-specific and not exported, so wrap only the first provider seen.
+function MyWSAIoctl(s: TSocket; dwIoControlCode: DWORD; lpvInBuffer: pointer; cbInBuffer: DWORD; lpvOutBuffer: pointer;
+  cbOutBuffer: DWORD; lpcbBytesReturned: PDWORD; lpOverlapped: LPWSAOVERLAPPED;
+  lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+var
+  guid: TGUID;
+  found, kept: pointer;
+begin
+  guid := TGUID.Empty; // read before the call: in/out buffers may alias
+  if (dwIoControlCode = SIO_GET_EXTENSION_FUNCTION_POINTER) and (lpvInBuffer <> nil) and (cbInBuffer >= SizeOf(guid))
+  then
+    guid := PGUID(lpvInBuffer)^;
+  result := RealWSAIoctl(s, dwIoControlCode, lpvInBuffer, cbInBuffer, lpvOutBuffer, cbOutBuffer, lpcbBytesReturned,
+    lpOverlapped, lpCompletionRoutine);
+  if (result <> 0) or (lpvOutBuffer = nil) then
+    exit;
+  if guid = WSAID_WSASENDMSG then
+    PPointer(lpvOutBuffer)^ := @MyWSASendMsg
+  else if guid = WSAID_WSARECVMSG then
+  begin
+    found := PPointer(lpvOutBuffer)^;
+    kept := InterlockedCompareExchangePointer(PPointer(@@RealWSARecvMsg)^, found, nil);
+    if (found <> nil) and ((kept = nil) or (kept = found)) then
+      PPointer(lpvOutBuffer)^ := @MyWSARecvMsg;
+  end;
 end;
 
 function GetSystemFolder: string;
@@ -641,6 +730,47 @@ begin
   RealVerQueryValueW := GetProcAddress(hOriginal, 'VerQueryValueW');
 end;
 
+// Created in fail-closed state before hooking and validation so any failure blocks direct UDP.
+procedure InitUdpProxyMode;
+var
+  realFuncs: TUdpProxyRealFuncs;
+begin
+  if not droverOptions.proxyUdp or (droverOptions.proxy = '') then
+    exit;
+
+  udpRelay := TUdpProxy.Create;
+  try
+    RealWSAIoctl := InterceptCreate(@WSAIoctl, @MyWSAIoctl, nil);
+    if not proxyValue.isSocks5 or proxyValue.isAuth then
+      raise Exception.Create('The proxy must be socks5://host:port, without a login.');
+    RealRecvFrom := InterceptCreate(@recvfrom, @MyRecvFrom, nil);
+    RealWSARecvFrom := InterceptCreate(@WSARecvFrom, @MyWSARecvFrom, nil);
+    RealWSADuplicateSocketW := InterceptCreate(@WSADuplicateSocketW, @MyWSADuplicateSocketW, nil);
+
+    realFuncs.socket := RealSocket;
+    realFuncs.closesocket := RealCloseSocket;
+    realFuncs.send := RealSend;
+    realFuncs.recv := RealRecv;
+    realFuncs.WSASendTo := RealWSASendTo;
+    realFuncs.WSARecvFrom := RealWSARecvFrom;
+    udpRelay.Start(realFuncs, proxyValue.host, proxyValue.port);
+    UdpProxyTrace('Enabled.');
+  except
+    on e: Exception do
+      UdpProxyTrace('Not started, UDP is refused. ' + e.Message);
+  end;
+end;
+
+// On ExitProcess (reserved <> nil, unlike FreeLibrary), other threads were terminated forcefully
+// and may have left the RTL heap spinlock held; skip locking during unit finalization.
+procedure OnDllEvent(reason: integer; reserved: pointer);
+begin
+  if (reason = DLL_PROCESS_DETACH) and (reserved <> nil) then
+    IsMultiThread := false;
+  if Assigned(previousDllProc) then
+    previousDllProc(reason, reserved);
+end;
+
 exports
   MyGetFileVersionInfoA index 1 name 'GetFileVersionInfoA',
   MyGetFileVersionInfoByHandle index 2 name 'GetFileVersionInfoByHandle',
@@ -661,7 +791,10 @@ exports
   MyVerQueryValueW index 17 name 'VerQueryValueW';
 
 begin
+  // Hooks run on foreign app threads without BeginThread, so enable RTL heap locking upfront
   IsMultiThread := true;
+  previousDllProc := DllProcEx;
+  DllProcEx := OnDllEvent;
 
   LoadOriginalVersionDll;
 
@@ -704,6 +837,7 @@ begin
   RealSocket := InterceptCreate(@socket, @MySocket, nil);
   RealWSASocket := InterceptCreate(@WSASocket, @MyWSASocket, nil);
   RealWSASend := InterceptCreate(@WSASend, @MyWSASend, nil);
+  // UdpProxy also relies on this closesocket hook
   if proxyValue.isSocks5 then
   begin
     RealWSARecv := InterceptCreate(@WSARecv, @MyWSARecv, nil);
@@ -714,5 +848,7 @@ begin
   RealWSASendMsg := InterceptCreate(@WSASendMsg, @MyWSASendMsg, nil);
   RealSend := InterceptCreate(@send, @MySend, nil);
   RealRecv := InterceptCreate(@recv, @MyRecv, nil);
+
+  InitUdpProxyMode;
 
 end.

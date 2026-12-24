@@ -1,4 +1,5 @@
 """Run on Win64 with Python 3 after build-dll.ps1. Optional argument: local Xray mixed port."""
+from concurrent.futures import ThreadPoolExecutor
 import ctypes as c
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HOST = "127.0.0.1"
@@ -57,7 +59,17 @@ def exercise(mode, target, duration):
 
 
 def worker(port, duration):
-    dll = c.WinDLL(str(Path(sys.executable).with_name("version.dll")))
+    # The launcher loads the DLL on a short-lived thread. Exercise the
+    # relay after that thread exits, from a thread that predates the DLL.
+    loaded = []
+
+    def load():
+        loaded.append(c.WinDLL(str(Path(sys.executable).with_name("version.dll"))))
+
+    loader = threading.Thread(target=load)
+    loader.start()
+    loader.join()
+    dll = loaded[0]
     assert dll.GetFileVersionInfoSizeW("C:/Windows/System32/kernel32.dll", None)
     proxy = c.create_unicode_buffer(256)
     c.windll.kernel32.GetEnvironmentVariableW("http_proxy", proxy, 256)
@@ -66,13 +78,17 @@ def worker(port, duration):
     exercise("scatter", target, 0)
     exercise("connected", target, 0)
     exercise("sendto", target, duration)
+    if not duration:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            jobs = [pool.submit(exercise, "sendto", target, 0) for _ in range(8)]
+            for job in jobs:
+                job.result()
     time.sleep(0.5)
 
 
 def mock_proxy(listener, target):
-    header = bytes.fromhex("000000017f000001") + struct.pack("!H", target[1])
-    for association, count in enumerate([3, 3, 1, 2]):
-        conn, _ = listener.accept()
+    def serve(conn, association, count):
+        header = bytes.fromhex("000000017f000001") + struct.pack("!H", target[1])
         with conn, udp() as relay:
             conn.settimeout(5)
             stream = conn.makefile("rb")
@@ -90,6 +106,14 @@ def mock_proxy(listener, target):
                     relay.sendto(header[:2] + b"\x01" + packet[3:], addr)
                 relay.sendto(header + b"R" + packet[10:], addr)
             stream.close()
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        jobs = []
+        for association, count in enumerate([3, 3, 1, 2] + [3] * 8):
+            conn, _ = listener.accept()
+            jobs.append(pool.submit(serve, conn, association, count))
+        for job in jobs:
+            job.result()
 
 
 def run(port):

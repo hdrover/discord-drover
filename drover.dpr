@@ -3,6 +3,9 @@ library drover;
 {$IFDEF FPC}{$ASMMODE INTEL}{$ENDIF}
 
 uses
+  // The host creates and retires threads outside the Pascal runtime.
+  // Use the CRT heap for allocations shared with the voice worker.
+  {$IFDEF FPC}cmem,{$ENDIF}
   {$IFNDEF FPC}System.{$ENDIF}SysUtils,
   {$IFNDEF FPC}Winapi.{$ENDIF}Windows,
   DDetours,
@@ -773,7 +776,7 @@ exports
   MyVerQueryValueW index 17 name 'VerQueryValueW';
 
 begin
-  IsMultiThread := true;
+  {$IFNDEF FPC}IsMultiThread := true;{$ENDIF}
 
   LoadOriginalVersionDll;
 

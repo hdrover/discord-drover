@@ -13,6 +13,7 @@ uses
   DiscordFolders,
   {$IFNDEF FPC}Winapi.{$ENDIF}WinHTTP,
   Injector,
+  VoiceRelay,
   ProxyTranslator;
 
 {$IFDEF FPC}
@@ -72,6 +73,10 @@ var
     lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
   RealWSASendMsg: function(s: TSocket; lpMsg: LPWSAMSG; dwFlags: DWORD; lpNumberOfBytesSent: PDWORD;
     lpOverlapped: LPWSAOVERLAPPED; lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+  RealWSARecvFrom: function(s: TSocket; buffers: LPWSABUF; count: DWORD; received, flags: PDWORD;
+    addr: PSockAddr; size: PInteger; overlapped: LPWSAOVERLAPPED;
+    completion: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+  RealRecvFrom: function(s: TSocket; var buf; len, flags: integer; addr: PSockAddr; size: PInteger): integer; stdcall;
   RealSendTo: function(s: TSocket; const buf; len, flags: integer; toAddr: PSockAddr; tolen: integer): integer; stdcall;
   RealSend: function(s: TSocket; const buf; len, flags: integer): integer; stdcall;
   RealRecv: function(s: TSocket; var buf; len, flags: integer): integer; stdcall;
@@ -475,8 +480,33 @@ end;
 
 function MyCloseSocket(sock: TSocket): integer; stdcall;
 begin
+  CloseVoice(sock);
   sockManager.Remove(sock);
   result := RealCloseSocket(sock);
+end;
+
+function IsDiscovery(buf: pointer; len: integer): boolean;
+const
+  header: array[0..3] of Byte = (0, 1, 0, 70);
+begin
+  result := (len = 74) and (buf <> nil) and CompareMem(buf, @header, 4);
+end;
+
+function PrepareVoice(sock: TSocket; dest: PSockAddr; size: integer; discovery: boolean;
+  out routed: TSockAddr): boolean;
+begin
+  if (dest <> nil) and (size >= SizeOf(routed)) then routed := dest^;
+  result := RouteVoice(sock, dest, size, discovery, routed);
+  if not result then WSASetLastError(WSAEHOSTUNREACH);
+end;
+
+function PrepareBuffers(sock: TSocket; dest: PSockAddr; size: integer; buffers: LPWSABUF;
+  count: DWORD; out routed: TSockAddr): boolean;
+var
+  data: RawByteString;
+begin
+  if CalculateWSABufsTotalLen(buffers, count) = 74 then data := GatherWSABufs(buffers, count);
+  result := PrepareVoice(sock, dest, size, IsDiscovery(pointer(data), Length(data)), routed);
 end;
 
 function MyWSASend(sock: TSocket; lpBuffers: LPWSABUF; dwBufferCount: DWORD; lpNumberOfBytesSent: PDWORD;
@@ -486,7 +516,10 @@ var
   sockManagerItem: TSocketManagerItem;
   combined: RawByteString;
   sendRes: TProxySendResult;
+  routed: TSockAddr;
 begin
+  if VoiceEnabled and not PrepareBuffers(sock, nil, 0, lpBuffers, dwBufferCount, routed) then
+    exit(SOCKET_ERROR);
   if NeedsTcpProxyFirstSendInterception(proxyValue) and (CalculateWSABufsTotalLen(lpBuffers, dwBufferCount) > 0) and
     sockManager.IsFirstSend(sock, sockManagerItem) and sockManagerItem.isTcp then
   begin
@@ -516,7 +549,10 @@ function MySend(sock: TSocket; const buf; len, flags: integer): integer; stdcall
 var
   sockManagerItem: TSocketManagerItem;
   sendRes: TProxySendResult;
+  routed: TSockAddr;
 begin
+  if VoiceEnabled and IsDiscovery(@buf, len) and not PrepareVoice(sock, nil, 0, true, routed) then
+    exit(SOCKET_ERROR);
   if NeedsTcpProxyFirstSendInterception(proxyValue) and (@buf <> nil) and (len > 0) and
     sockManager.IsFirstSend(sock, sockManagerItem) and sockManagerItem.isTcp then
   begin
@@ -610,19 +646,49 @@ end;
 function MyWSASendTo(sock: TSocket; lpBuffers: LPWSABUF; dwBufferCount: DWORD; lpNumberOfBytesSent: LPDWORD;
   dwFlags: DWORD; const lpTo: TSockAddr; iTolen: integer; lpOverlapped: LPWSAOVERLAPPED;
   lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+var
+  routed: TSockAddr;
 begin
-  if CalculateWSABufsTotalLen(lpBuffers, dwBufferCount) = 74 then
+  if VoiceEnabled then
+  begin
+    if not PrepareBuffers(sock, @lpTo, iTolen, lpBuffers, dwBufferCount, routed) then exit(SOCKET_ERROR);
+    if (@lpTo <> nil) and (iTolen = SizeOf(routed)) then
+      exit(RealWSASendTo(sock, lpBuffers, dwBufferCount, lpNumberOfBytesSent, dwFlags, routed, iTolen,
+        lpOverlapped, lpCompletionRoutine));
+  end
+  else if CalculateWSABufsTotalLen(lpBuffers, dwBufferCount) = 74 then
     DoUdpDiscovery(sock, GatherWSABufs(lpBuffers, dwBufferCount), @lpTo, iTolen);
 
   result := RealWSASendTo(sock, lpBuffers, dwBufferCount, lpNumberOfBytesSent, dwFlags, lpTo, iTolen, lpOverlapped,
     lpCompletionRoutine);
 end;
 
+function MyWSARecvFrom(sock: TSocket; buffers: LPWSABUF; count: DWORD; received, flags: PDWORD;
+  addr: PSockAddr; size: PInteger; overlapped: LPWSAOVERLAPPED;
+  completion: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+begin
+  result := RealWSARecvFrom(sock, buffers, count, received, flags, addr, size, overlapped, completion);
+  if (result = 0) and (overlapped = nil) and (size <> nil) and (size^ = SizeOf(TSockAddr)) then
+    RestoreVoicePeer(sock, addr);
+end;
+
+function MyRecvFrom(sock: TSocket; var buf; len, flags: integer; addr: PSockAddr; size: PInteger): integer; stdcall;
+begin
+  result := RealRecvFrom(sock, buf, len, flags, addr, size);
+  if (result >= 0) and (size <> nil) and (size^ = SizeOf(TSockAddr)) then RestoreVoicePeer(sock, addr);
+end;
+
 function MySendTo(sock: TSocket; const buf; len, flags: integer; toAddr: PSockAddr; tolen: integer): integer; stdcall;
 var
   header: RawByteString;
+  routed: TSockAddr;
 begin
-  if (@buf <> nil) and (len = 74) then
+  if VoiceEnabled then
+  begin
+    if not PrepareVoice(sock, toAddr, tolen, IsDiscovery(@buf, len), routed) then exit(SOCKET_ERROR);
+    if (toAddr <> nil) and (tolen = SizeOf(routed)) then toAddr := @routed;
+  end
+  else if (@buf <> nil) and (len = 74) then
   begin
     SetString(header, PAnsiChar(@buf), 4);
     DoUdpDiscovery(sock, header, toAddr, tolen);
@@ -633,8 +699,19 @@ end;
 
 function MyWSASendMsg(sock: TSocket; lpMsg: LPWSAMSG; dwFlags: DWORD; lpNumberOfBytesSent: PDWORD;
   lpOverlapped: LPWSAOVERLAPPED; lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+var
+  routed: TSockAddr;
+  msg: TWSAMSG;
 begin
-  if (lpMsg <> nil) and (CalculateWSABufsTotalLen(lpMsg.lpBuffers, lpMsg.dwBufferCount) = 74) then
+  if VoiceEnabled and (lpMsg <> nil) then
+  begin
+    msg := lpMsg^;
+    if not PrepareBuffers(sock, PSockAddr(msg.name), msg.namelen, msg.lpBuffers, msg.dwBufferCount, routed) then
+      exit(SOCKET_ERROR);
+    if (msg.name <> nil) and (msg.namelen = SizeOf(routed)) then msg.name := @routed;
+    lpMsg := @msg;
+  end
+  else if (lpMsg <> nil) and (CalculateWSABufsTotalLen(lpMsg.lpBuffers, lpMsg.dwBufferCount) = 74) then
     DoUdpDiscovery(sock, GatherWSABufs(lpMsg.lpBuffers, lpMsg.dwBufferCount), PSockAddr(lpMsg.name), lpMsg.namelen);
 
   result := RealWSASendMsg(sock, lpMsg, dwFlags, lpNumberOfBytesSent, lpOverlapped, lpCompletionRoutine);
@@ -722,6 +799,7 @@ begin
 
   droverOptions := LoadOptions(ResolveConfigFilePath(OPTIONS_FILENAME));
   proxyValue.ParseFromString(droverOptions.proxy);
+  ConfigureVoice(droverOptions.voice);
 
   BuildCommandLineCache;
 
@@ -745,6 +823,11 @@ begin
     RealWSARecv := InterceptCreate(@WSARecv, @MyWSARecv);
   if not SameText(droverOptions.voice, 'system') then
   begin
+    if VoiceEnabled then
+    begin
+      RealRecvFrom := InterceptCreate(@recvfrom, @MyRecvFrom);
+      RealWSARecvFrom := InterceptCreate(@WSARecvFrom, @MyWSARecvFrom);
+    end;
     RealWSASendTo := InterceptCreate(@WSASendTo, @MyWSASendTo);
     RealSendTo := InterceptCreate(@sendto, @MySendTo);
     RealWSASendMsg := InterceptCreate(@WSASendMsg, @MyWSASendMsg);

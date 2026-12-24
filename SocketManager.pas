@@ -3,8 +3,8 @@ unit SocketManager;
 interface
 
 uses
-  System.SysUtils,
-  Winapi.Windows,
+  {$IFNDEF FPC}System.{$ENDIF}SysUtils,
+  {$IFNDEF FPC}Winapi.{$ENDIF}Windows,
   WinSock2,
   SyncObjs;
 

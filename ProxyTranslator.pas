@@ -3,8 +3,8 @@ unit ProxyTranslator;
 interface
 
 uses
-  System.SysUtils,
-  Winapi.Windows,
+  {$IFNDEF FPC}System.{$ENDIF}SysUtils,
+  {$IFNDEF FPC}Winapi.{$ENDIF}Windows,
   WinSock2,
   Options,
   SocketManager;
@@ -30,8 +30,8 @@ function TryRecvProxyReply(sockManager: TSocketManager; sock: TSocket; realRecv:
 implementation
 
 uses
-  System.NetEncoding,
-  System.RegularExpressions;
+  {$IFDEF FPC}Base64,{$ELSE}System.NetEncoding,{$ENDIF}
+  {$IFDEF FPC}RegExpr;{$ELSE}System.RegularExpressions;{$ENDIF}
 
 type
   TWSABufArray = array [0 .. 65535] of WSABUF;
@@ -99,7 +99,8 @@ begin
   end;
 
   FD_ZERO(fdSet);
-  _FD_SET(sock, fdSet);
+  fdSet.fd_count := 1;
+  fdSet.fd_array[0] := sock;
   tv.tv_sec := timeoutMs div 1000;
   tv.tv_usec := (timeoutMs mod 1000) * 1000;
   rc := select(0, @fdSet, nil, nil, @tv);
@@ -149,8 +150,12 @@ function BuildProxyBasicAuthHeaderLine(const proxyValue: TProxyValue): RawByteSt
 begin
   // Base64String does not wrap at 76 chars like TNetEncoding.Base64
   result := 'Proxy-Authorization: Basic ' +
+    {$IFDEF FPC}
+    EncodeStringBase64(UTF8Encode(proxyValue.login + ':' + proxyValue.password));
+    {$ELSE}
     RawByteString(TNetEncoding.Base64String.EncodeBytesToString(TEncoding.UTF8.GetBytes(proxyValue.login + ':' +
     proxyValue.password)));
+    {$ENDIF}
 end;
 
 function HasProxyAuthorizationHeaderCI(const pck: RawByteString): boolean;
@@ -160,9 +165,23 @@ end;
 
 function ParseConnectTarget(const request: RawByteString; out host: AnsiString; out port: integer): boolean;
 var
-  match: TMatch;
+  {$IFDEF FPC}match: TRegExpr;{$ELSE}match: TMatch;{$ENDIF}
 begin
   // Trailing space ensures the port was not split across sends
+  {$IFDEF FPC}
+  match := TRegExpr.Create('^CONNECT ([^\s:]{1,255}):(\d{1,5}) ');
+  try
+    result := match.Exec(string(request));
+    if result then
+    begin
+      host := AnsiString(match.Match[1]);
+      port := StrToInt(match.Match[2]);
+      result := (port >= 1) and (port <= 65535);
+    end;
+  finally
+    match.Free;
+  end;
+  {$ELSE}
   match := TRegEx.match(string(request), '\ACONNECT ([^\s:]{1,255}):(\d{1,5}) ');
   result := match.Success;
   if result then
@@ -171,6 +190,8 @@ begin
     port := StrToInt(match.Groups[2].Value);
     result := (port >= 1) and (port <= 65535);
   end;
+  {$ENDIF}
+
 end;
 
 function ConvertHttpToSocks5(sockManager: TSocketManager; sock: TSocket; realSend: TRealSendFn; realRecv: TRealRecvFn;

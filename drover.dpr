@@ -1,17 +1,28 @@
 library drover;
 
+{$IFDEF FPC}{$ASMMODE INTEL}{$ENDIF}
+
 uses
-  System.SysUtils,
-  Winapi.Windows,
+  // The host creates and retires threads outside the Pascal runtime.
+  // Use the CRT heap for allocations shared with the voice worker.
+  {$IFDEF FPC}cmem,{$ENDIF}
+  {$IFNDEF FPC}System.{$ENDIF}SysUtils,
+  {$IFNDEF FPC}Winapi.{$ENDIF}Windows,
   DDetours,
   WinSock2,
   SocketManager,
   Options,
-  System.IOUtils,
+  {$IFDEF FPC}Classes{$ELSE}System.IOUtils{$ENDIF},
   DiscordFolders,
-  Winapi.WinHTTP,
+  {$IFNDEF FPC}Winapi.{$ENDIF}WinHTTP,
   Injector,
+  VoiceRelay,
   ProxyTranslator;
+
+{$IFDEF FPC}
+type
+  TWinHttpCurrentUserIEProxyConfig = WINHTTP_CURRENT_USER_IE_PROXY_CONFIG;
+{$ENDIF}
 
 const
   INTERNET_SETTINGS_KEY = '\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
@@ -50,7 +61,9 @@ var
   RealGetCommandLineW: function: LPWSTR; stdcall;
 
   RealSocket: function(af, type_, protocol: integer): TSocket; stdcall;
-  RealWSASocket: function(af, type_, protocol: integer; lpProtocolInfo: LPWSAPROTOCOL_INFO; g: GROUP; dwFlags: DWORD)
+  RealWSASocketA: function(af, type_, protocol: integer; lpProtocolInfo: LPWSAPROTOCOL_INFOA; g: GROUP; dwFlags: DWORD)
+    : TSocket; stdcall;
+  RealWSASocket: function(af, type_, protocol: integer; lpProtocolInfo: LPWSAPROTOCOL_INFOW; g: GROUP; dwFlags: DWORD)
     : TSocket; stdcall;
   RealWSASend: function(s: TSocket; lpBuffers: LPWSABUF; dwBufferCount: DWORD; lpNumberOfBytesSent: PDWORD;
     dwFlags: DWORD; lpOverlapped: LPWSAOVERLAPPED; lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE)
@@ -63,6 +76,10 @@ var
     lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
   RealWSASendMsg: function(s: TSocket; lpMsg: LPWSAMSG; dwFlags: DWORD; lpNumberOfBytesSent: PDWORD;
     lpOverlapped: LPWSAOVERLAPPED; lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+  RealWSARecvFrom: function(s: TSocket; buffers: LPWSABUF; count: DWORD; received, flags: PDWORD;
+    addr: PSockAddr; size: PInteger; overlapped: LPWSAOVERLAPPED;
+    completion: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+  RealRecvFrom: function(s: TSocket; var buf; len, flags: integer; addr: PSockAddr; size: PInteger): integer; stdcall;
   RealSendTo: function(s: TSocket; const buf; len, flags: integer; toAddr: PSockAddr; tolen: integer): integer; stdcall;
   RealSend: function(s: TSocket; const buf; len, flags: integer): integer; stdcall;
   RealRecv: function(s: TSocket; var buf; len, flags: integer): integer; stdcall;
@@ -78,89 +95,89 @@ var
   commandLineCache: string;
   guardMutex: THandle;
 
-procedure MyGetFileVersionInfoA;
+procedure MyGetFileVersionInfoA; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoA]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoA]
 end;
 
-procedure MyGetFileVersionInfoByHandle;
+procedure MyGetFileVersionInfoByHandle; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoByHandle]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoByHandle]
 end;
 
-procedure MyGetFileVersionInfoExA;
+procedure MyGetFileVersionInfoExA; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoExA]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoExA]
 end;
 
-procedure MyGetFileVersionInfoExW;
+procedure MyGetFileVersionInfoExW; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoExW]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoExW]
 end;
 
-procedure MyGetFileVersionInfoSizeA;
+procedure MyGetFileVersionInfoSizeA; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoSizeA]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoSizeA]
 end;
 
-procedure MyGetFileVersionInfoSizeExA;
+procedure MyGetFileVersionInfoSizeExA; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoSizeExA]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoSizeExA]
 end;
 
-procedure MyGetFileVersionInfoSizeExW;
+procedure MyGetFileVersionInfoSizeExW; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoSizeExW]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoSizeExW]
 end;
 
-procedure MyGetFileVersionInfoSizeW;
+procedure MyGetFileVersionInfoSizeW; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoSizeW]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoSizeW]
 end;
 
-procedure MyGetFileVersionInfoW;
+procedure MyGetFileVersionInfoW; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoW]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoW]
 end;
 
-procedure MyVerFindFileA;
+procedure MyVerFindFileA; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealVerFindFileA]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealVerFindFileA]
 end;
 
-procedure MyVerFindFileW;
+procedure MyVerFindFileW; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealVerFindFileW]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealVerFindFileW]
 end;
 
-procedure MyVerInstallFileA;
+procedure MyVerInstallFileA; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealVerInstallFileA]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealVerInstallFileA]
 end;
 
-procedure MyVerInstallFileW;
+procedure MyVerInstallFileW; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealVerInstallFileW]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealVerInstallFileW]
 end;
 
-procedure MyVerLanguageNameA;
+procedure MyVerLanguageNameA; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealVerLanguageNameA]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealVerLanguageNameA]
 end;
 
-procedure MyVerLanguageNameW;
+procedure MyVerLanguageNameW; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealVerLanguageNameW]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealVerLanguageNameW]
 end;
 
-procedure MyVerQueryValueA;
+procedure MyVerQueryValueA; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealVerQueryValueA]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealVerQueryValueA]
 end;
 
-procedure MyVerQueryValueW;
+procedure MyVerQueryValueW; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealVerQueryValueW]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealVerQueryValueW]
 end;
 
 function ResolveConfigFilePath(const filename: string): string;
@@ -204,7 +221,7 @@ var
   path: string;
 begin
   path := ExcludeTrailingPathDelimiter(GetRegistryKeyPath(key));
-  result := (path <> '') and path.EndsWith(INTERNET_SETTINGS_KEY, true);
+  result := (path <> '') and SameText(Copy(path, Length(path) - Length(INTERNET_SETTINGS_KEY) + 1, MaxInt), INTERNET_SETTINGS_KEY);
 end;
 
 function GetFakeInternetSettingsValue(lpValueName: LPCWSTR; lpType: PDWORD; lpData: pointer; lpcbData: PDWORD): LongInt;
@@ -326,12 +343,12 @@ begin
 
     if not FileExists(dstOptionsPath) and not FileExists(dstDllPath) then
     begin
-      CopyFile(PChar(srcOptionsPath), PChar(dstOptionsPath), true);
-      CopyFile(PChar(srcDllPath), PChar(dstDllPath), true);
+      CopyFileW(PChar(srcOptionsPath), PChar(dstOptionsPath), true);
+      CopyFileW(PChar(srcDllPath), PChar(dstDllPath), true);
 
       srcPath := ResolveConfigFilePath(PACKET_FILENAME);
       if FileExists(srcPath) then
-        CopyFile(PChar(srcPath), PChar(dir + PACKET_FILENAME), true);
+        CopyFileW(PChar(srcPath), PChar(dir + PACKET_FILENAME), true);
     end;
   end;
 end;
@@ -402,6 +419,15 @@ begin
     ResumeThread(lpProcessInformation.hThread);
 end;
 
+function InsideQuotes(const s: string; pos: integer): boolean;
+var
+  i: integer;
+begin
+  result := false;
+  for i := 1 to pos do
+    if s[i] = '"' then result := not result;
+end;
+
 procedure BuildCommandLineCache;
 var
   s, proxyFlag: string;
@@ -419,7 +445,7 @@ begin
       // Insert before any unquoted "--" so Chromium does not ignore the flag
       proxyFlag := ' --proxy-server=' + proxyValue.FormatToChromeProxy;
       p := Pos(' -- ', s + ' ');
-      while (p > 0) and Odd(Copy(s, 1, p).CountChar('"')) do
+      while (p > 0) and InsideQuotes(s, p) do
         p := Pos(' -- ', s + ' ', p + 1);
       if p > 0 then
         Insert(proxyFlag, s, p)
@@ -441,7 +467,14 @@ begin
   sockManager.Add(result, type_, protocol);
 end;
 
-function MyWSASocket(af, type_, protocol: integer; lpProtocolInfo: LPWSAPROTOCOL_INFO; g: GROUP; dwFlags: DWORD)
+function MyWSASocketA(af, type_, protocol: integer; lpProtocolInfo: LPWSAPROTOCOL_INFOA; g: GROUP; dwFlags: DWORD)
+  : TSocket; stdcall;
+begin
+  result := RealWSASocketA(af, type_, protocol, lpProtocolInfo, g, dwFlags);
+  sockManager.Add(result, type_, protocol);
+end;
+
+function MyWSASocket(af, type_, protocol: integer; lpProtocolInfo: LPWSAPROTOCOL_INFOW; g: GROUP; dwFlags: DWORD)
   : TSocket; stdcall;
 begin
   result := RealWSASocket(af, type_, protocol, lpProtocolInfo, g, dwFlags);
@@ -450,8 +483,33 @@ end;
 
 function MyCloseSocket(sock: TSocket): integer; stdcall;
 begin
+  CloseVoice(sock);
   sockManager.Remove(sock);
   result := RealCloseSocket(sock);
+end;
+
+function IsDiscovery(buf: pointer; len: integer): boolean;
+const
+  header: array[0..3] of Byte = (0, 1, 0, 70);
+begin
+  result := (len = 74) and (buf <> nil) and CompareMem(buf, @header, 4);
+end;
+
+function PrepareVoice(sock: TSocket; dest: PSockAddr; size: integer; discovery: boolean;
+  out routed: TSockAddr): boolean;
+begin
+  if (dest <> nil) and (size >= SizeOf(routed)) then routed := dest^;
+  result := RouteVoice(sock, dest, size, discovery, routed);
+  if not result then WSASetLastError(WSAEHOSTUNREACH);
+end;
+
+function PrepareBuffers(sock: TSocket; dest: PSockAddr; size: integer; buffers: LPWSABUF;
+  count: DWORD; out routed: TSockAddr): boolean;
+var
+  data: RawByteString;
+begin
+  if CalculateWSABufsTotalLen(buffers, count) = 74 then data := GatherWSABufs(buffers, count);
+  result := PrepareVoice(sock, dest, size, IsDiscovery(pointer(data), Length(data)), routed);
 end;
 
 function MyWSASend(sock: TSocket; lpBuffers: LPWSABUF; dwBufferCount: DWORD; lpNumberOfBytesSent: PDWORD;
@@ -461,7 +519,10 @@ var
   sockManagerItem: TSocketManagerItem;
   combined: RawByteString;
   sendRes: TProxySendResult;
+  routed: TSockAddr;
 begin
+  if VoiceEnabled and not PrepareBuffers(sock, nil, 0, lpBuffers, dwBufferCount, routed) then
+    exit(SOCKET_ERROR);
   if NeedsTcpProxyFirstSendInterception(proxyValue) and (CalculateWSABufsTotalLen(lpBuffers, dwBufferCount) > 0) and
     sockManager.IsFirstSend(sock, sockManagerItem) and sockManagerItem.isTcp then
   begin
@@ -491,7 +552,10 @@ function MySend(sock: TSocket; const buf; len, flags: integer): integer; stdcall
 var
   sockManagerItem: TSocketManagerItem;
   sendRes: TProxySendResult;
+  routed: TSockAddr;
 begin
+  if VoiceEnabled and IsDiscovery(@buf, len) and not PrepareVoice(sock, nil, 0, true, routed) then
+    exit(SOCKET_ERROR);
   if NeedsTcpProxyFirstSendInterception(proxyValue) and (@buf <> nil) and (len > 0) and
     sockManager.IsFirstSend(sock, sockManagerItem) and sockManagerItem.isTcp then
   begin
@@ -557,7 +621,17 @@ begin
   if FileExists(packetPath) then
   begin
     try
+      {$IFDEF FPC}
+      with TFileStream.Create(packetPath, fmOpenRead or fmShareDenyNone) do
+      try
+        SetLength(packetData, Size);
+        if Size > 0 then ReadBuffer(packetData[0], Size);
+      finally
+        Free;
+      end;
+      {$ELSE}
       packetData := TFile.ReadAllBytes(packetPath);
+      {$ENDIF}
       if Length(packetData) > 0 then
         RealSendTo(sock, packetData[0], Length(packetData), 0, pDestAddr, destLen);
     except
@@ -575,19 +649,49 @@ end;
 function MyWSASendTo(sock: TSocket; lpBuffers: LPWSABUF; dwBufferCount: DWORD; lpNumberOfBytesSent: LPDWORD;
   dwFlags: DWORD; const lpTo: TSockAddr; iTolen: integer; lpOverlapped: LPWSAOVERLAPPED;
   lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+var
+  routed: TSockAddr;
 begin
-  if CalculateWSABufsTotalLen(lpBuffers, dwBufferCount) = 74 then
+  if VoiceEnabled then
+  begin
+    if not PrepareBuffers(sock, @lpTo, iTolen, lpBuffers, dwBufferCount, routed) then exit(SOCKET_ERROR);
+    if (@lpTo <> nil) and (iTolen = SizeOf(routed)) then
+      exit(RealWSASendTo(sock, lpBuffers, dwBufferCount, lpNumberOfBytesSent, dwFlags, routed, iTolen,
+        lpOverlapped, lpCompletionRoutine));
+  end
+  else if CalculateWSABufsTotalLen(lpBuffers, dwBufferCount) = 74 then
     DoUdpDiscovery(sock, GatherWSABufs(lpBuffers, dwBufferCount), @lpTo, iTolen);
 
   result := RealWSASendTo(sock, lpBuffers, dwBufferCount, lpNumberOfBytesSent, dwFlags, lpTo, iTolen, lpOverlapped,
     lpCompletionRoutine);
 end;
 
+function MyWSARecvFrom(sock: TSocket; buffers: LPWSABUF; count: DWORD; received, flags: PDWORD;
+  addr: PSockAddr; size: PInteger; overlapped: LPWSAOVERLAPPED;
+  completion: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+begin
+  result := RealWSARecvFrom(sock, buffers, count, received, flags, addr, size, overlapped, completion);
+  if (result = 0) and (overlapped = nil) and (size <> nil) and (size^ = SizeOf(TSockAddr)) then
+    RestoreVoicePeer(sock, addr);
+end;
+
+function MyRecvFrom(sock: TSocket; var buf; len, flags: integer; addr: PSockAddr; size: PInteger): integer; stdcall;
+begin
+  result := RealRecvFrom(sock, buf, len, flags, addr, size);
+  if (result >= 0) and (size <> nil) and (size^ = SizeOf(TSockAddr)) then RestoreVoicePeer(sock, addr);
+end;
+
 function MySendTo(sock: TSocket; const buf; len, flags: integer; toAddr: PSockAddr; tolen: integer): integer; stdcall;
 var
   header: RawByteString;
+  routed: TSockAddr;
 begin
-  if (@buf <> nil) and (len = 74) then
+  if VoiceEnabled then
+  begin
+    if not PrepareVoice(sock, toAddr, tolen, IsDiscovery(@buf, len), routed) then exit(SOCKET_ERROR);
+    if (toAddr <> nil) and (tolen = SizeOf(routed)) then toAddr := @routed;
+  end
+  else if (@buf <> nil) and (len = 74) then
   begin
     SetString(header, PAnsiChar(@buf), 4);
     DoUdpDiscovery(sock, header, toAddr, tolen);
@@ -598,8 +702,19 @@ end;
 
 function MyWSASendMsg(sock: TSocket; lpMsg: LPWSAMSG; dwFlags: DWORD; lpNumberOfBytesSent: PDWORD;
   lpOverlapped: LPWSAOVERLAPPED; lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE): integer; stdcall;
+var
+  routed: TSockAddr;
+  msg: TWSAMSG;
 begin
-  if (lpMsg <> nil) and (CalculateWSABufsTotalLen(lpMsg.lpBuffers, lpMsg.dwBufferCount) = 74) then
+  if VoiceEnabled and (lpMsg <> nil) then
+  begin
+    msg := lpMsg^;
+    if not PrepareBuffers(sock, PSockAddr(msg.name), msg.namelen, msg.lpBuffers, msg.dwBufferCount, routed) then
+      exit(SOCKET_ERROR);
+    if (msg.name <> nil) and (msg.namelen = SizeOf(routed)) then msg.name := @routed;
+    lpMsg := @msg;
+  end
+  else if (lpMsg <> nil) and (CalculateWSABufsTotalLen(lpMsg.lpBuffers, lpMsg.dwBufferCount) = 74) then
     DoUdpDiscovery(sock, GatherWSABufs(lpMsg.lpBuffers, lpMsg.dwBufferCount), PSockAddr(lpMsg.name), lpMsg.namelen);
 
   result := RealWSASendMsg(sock, lpMsg, dwFlags, lpNumberOfBytesSent, lpOverlapped, lpCompletionRoutine);
@@ -610,7 +725,7 @@ var
   s: string;
 begin
   SetLength(s, MAX_PATH);
-  GetSystemDirectory(PChar(s), MAX_PATH);
+  GetSystemDirectoryW(PChar(s), MAX_PATH);
   result := IncludeTrailingPathDelimiter(PChar(s));
 end;
 
@@ -618,7 +733,7 @@ procedure LoadOriginalVersionDll;
 var
   hOriginal: THandle;
 begin
-  hOriginal := LoadLibrary(PChar(GetSystemFolder + 'version.dll'));
+  hOriginal := LoadLibraryW(PChar(GetSystemFolder + 'version.dll'));
   if hOriginal = 0 then
     raise Exception.Create('Error.');
 
@@ -661,7 +776,7 @@ exports
   MyVerQueryValueW index 17 name 'VerQueryValueW';
 
 begin
-  IsMultiThread := true;
+  {$IFNDEF FPC}IsMultiThread := true;{$ENDIF}
 
   LoadOriginalVersionDll;
 
@@ -687,32 +802,40 @@ begin
 
   droverOptions := LoadOptions(ResolveConfigFilePath(OPTIONS_FILENAME));
   proxyValue.ParseFromString(droverOptions.proxy);
+  ConfigureVoice(droverOptions.voice);
 
   BuildCommandLineCache;
 
-  RealGetEnvironmentVariableW := InterceptCreate(@GetEnvironmentVariableW, @MyGetEnvironmentVariableW, nil);
+  RealGetEnvironmentVariableW := InterceptCreate(@GetEnvironmentVariableW, @MyGetEnvironmentVariableW);
   if proxyValue.isSpecified then
   begin
-    RealRegQueryValueExW := InterceptCreate(@RegQueryValueExW, @MyRegQueryValueExW, nil);
-    InterceptCreate(@WinHttpGetIEProxyConfigForCurrentUser, @MyWinHttpGetIEProxyConfigForCurrentUser, nil);
+    RealRegQueryValueExW := InterceptCreate(@RegQueryValueExW, @MyRegQueryValueExW);
+    InterceptCreate(@WinHttpGetIEProxyConfigForCurrentUser, @MyWinHttpGetIEProxyConfigForCurrentUser);
   end;
 
-  RealCreateProcessW := InterceptCreate(@CreateProcessW, @MyCreateProcessW, nil);
-  RealMoveFileExW := InterceptCreate(@MoveFileExW, @MyMoveFileExW, nil);
-  RealGetCommandLineW := InterceptCreate(@GetCommandLineW, @MyGetCommandLineW, nil);
+  RealCreateProcessW := InterceptCreate(@CreateProcessW, @MyCreateProcessW);
+  RealMoveFileExW := InterceptCreate(@MoveFileExW, @MyMoveFileExW);
+  RealGetCommandLineW := InterceptCreate(@GetCommandLineW, @MyGetCommandLineW);
 
-  RealSocket := InterceptCreate(@socket, @MySocket, nil);
-  RealWSASocket := InterceptCreate(@WSASocket, @MyWSASocket, nil);
-  RealWSASend := InterceptCreate(@WSASend, @MyWSASend, nil);
+  RealSocket := InterceptCreate(@socket, @MySocket);
+  RealWSASocketA := InterceptCreate(@WSASocketA, @MyWSASocketA);
+  RealWSASocket := InterceptCreate(@WSASocketW, @MyWSASocket);
+  RealWSASend := InterceptCreate(@WSASend, @MyWSASend);
+  RealCloseSocket := InterceptCreate(@closesocket, @MyCloseSocket);
   if proxyValue.isSocks5 then
+    RealWSARecv := InterceptCreate(@WSARecv, @MyWSARecv);
+  if not SameText(droverOptions.voice, 'system') then
   begin
-    RealWSARecv := InterceptCreate(@WSARecv, @MyWSARecv, nil);
-    RealCloseSocket := InterceptCreate(@closesocket, @MyCloseSocket, nil);
+    if VoiceEnabled then
+    begin
+      RealRecvFrom := InterceptCreate(@recvfrom, @MyRecvFrom);
+      RealWSARecvFrom := InterceptCreate(@WSARecvFrom, @MyWSARecvFrom);
+    end;
+    RealWSASendTo := InterceptCreate(@WSASendTo, @MyWSASendTo);
+    RealSendTo := InterceptCreate(@sendto, @MySendTo);
+    RealWSASendMsg := InterceptCreate(@WSASendMsg, @MyWSASendMsg);
   end;
-  RealWSASendTo := InterceptCreate(@WSASendTo, @MyWSASendTo, nil);
-  RealSendTo := InterceptCreate(@sendto, @MySendTo, nil);
-  RealWSASendMsg := InterceptCreate(@WSASendMsg, @MyWSASendMsg, nil);
-  RealSend := InterceptCreate(@send, @MySend, nil);
-  RealRecv := InterceptCreate(@recv, @MyRecv, nil);
+  RealSend := InterceptCreate(@send, @MySend);
+  RealRecv := InterceptCreate(@recv, @MyRecv);
 
 end.

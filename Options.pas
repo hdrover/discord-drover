@@ -3,11 +3,12 @@ unit Options;
 interface
 
 uses
-  System.SysUtils;
+  {$IFNDEF FPC}System.{$ENDIF}SysUtils;
 
 type
   TDroverOptions = record
     proxy: string;
+    voice: string;
   end;
 
   TProxyValue = record
@@ -32,8 +33,8 @@ function SaveOptions(filename: string; opt: TDroverOptions): boolean;
 implementation
 
 uses
-  System.IniFiles,
-  System.RegularExpressions;
+  {$IFNDEF FPC}System.{$ENDIF}IniFiles,
+  {$IFDEF FPC}RegExpr;{$ELSE}System.RegularExpressions;{$ENDIF}
 
 function PercentEncodeUserInfo(const s: string): string;
 const
@@ -54,7 +55,7 @@ end;
 
 procedure TProxyValue.ParseFromString(url: string);
 var
-  match: TMatch;
+  {$IFDEF FPC}match: TRegExpr;{$ELSE}match: TMatch;{$ENDIF}
 begin
   isSpecified := false;
   prot := '';
@@ -66,6 +67,22 @@ begin
   isSocks5 := false;
   isAuth := false;
 
+  {$IFDEF FPC}
+  match := TRegExpr.Create('^(([a-z\d]+)://)?(([^:]+):(.+)@)?(.+):(\d+)/?$');
+  try
+    match.ModifierI := true;
+    if not match.Exec(Trim(url)) then exit;
+    prot := LowerCase(Trim(match.Match[2]));
+    if (prot = '') or (prot = 'https') then prot := 'http';
+    login := Trim(match.Match[4]);
+    password := Trim(match.Match[5]);
+    host := Trim(match.Match[6]);
+    port := StrToIntDef(match.Match[7], 0);
+    isSpecified := true;
+  finally
+    match.Free;
+  end;
+  {$ELSE}
   match := TRegEx.match(Trim(url), '\A(?:([a-z\d]+)://)?(?:([^:]+):(.+)@)?(.+):(\d+)/?\z', [roIgnoreCase]);
   if not match.Success then
     exit;
@@ -81,7 +98,7 @@ begin
 
   host := Trim(match.Groups[4].Value);
   port := StrToIntDef(match.Groups[5].Value, 0);
-
+  {$ENDIF}
   isHttp := (prot = 'http');
   isSocks5 := (prot = 'socks5');
   isAuth := (login <> '') and (password <> '');
@@ -118,6 +135,7 @@ begin
       with f do
       begin
         result.proxy := ReadString('drover', 'proxy', '');
+        result.voice := Trim(ReadString('drover', 'voice', ''));
       end;
     finally
       f.Free;
@@ -136,6 +154,8 @@ begin
       Rewrite(f);
       WriteLn(f, '[drover]');
       WriteLn(f, Trim('proxy = ' + opt.proxy));
+      if opt.voice <> '' then
+        WriteLn(f, 'voice = ' + opt.voice);
     finally
       CloseFile(f);
     end;

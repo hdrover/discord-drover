@@ -8,6 +8,7 @@ uses
 type
   TDroverOptions = record
     proxy: string;
+    voice: string;
   end;
 
   TProxyValue = record
@@ -118,6 +119,7 @@ begin
       with f do
       begin
         result.proxy := ReadString('drover', 'proxy', '');
+        result.voice := Trim(ReadString('drover', 'voice', ''));
       end;
     finally
       f.Free;
@@ -136,6 +138,8 @@ begin
       Rewrite(f);
       WriteLn(f, '[drover]');
       WriteLn(f, Trim('proxy = ' + opt.proxy));
+      if opt.voice <> '' then
+        WriteLn(f, 'voice = ' + opt.voice);
     finally
       CloseFile(f);
     end;

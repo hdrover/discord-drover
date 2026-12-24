@@ -240,6 +240,7 @@ begin
     exit;
   end;
 
+  opt := LoadOptions(FindMostSuitableOptionsPath);
   if not ValidateAndPrepareProxySettings(opt.proxy) then
     exit;
 

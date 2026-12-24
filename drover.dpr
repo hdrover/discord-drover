@@ -709,9 +709,12 @@ begin
     RealWSARecv := InterceptCreate(@WSARecv, @MyWSARecv, nil);
     RealCloseSocket := InterceptCreate(@closesocket, @MyCloseSocket, nil);
   end;
-  RealWSASendTo := InterceptCreate(@WSASendTo, @MyWSASendTo, nil);
-  RealSendTo := InterceptCreate(@sendto, @MySendTo, nil);
-  RealWSASendMsg := InterceptCreate(@WSASendMsg, @MyWSASendMsg, nil);
+  if not SameText(droverOptions.voice, 'system') then
+  begin
+    RealWSASendTo := InterceptCreate(@WSASendTo, @MyWSASendTo, nil);
+    RealSendTo := InterceptCreate(@sendto, @MySendTo, nil);
+    RealWSASendMsg := InterceptCreate(@WSASendMsg, @MyWSASendMsg, nil);
+  end;
   RealSend := InterceptCreate(@send, @MySend, nil);
   RealRecv := InterceptCreate(@recv, @MyRecv, nil);
 

@@ -58,3 +58,7 @@ If a `drover-packet.bin` file is present, its contents are sent at the start of 
 The file is re-read before every new connection, so its contents can be edited or replaced while Discord is running. There is no need to restart Discord to try a different packet; starting a new voice connection is enough.
 
 The file is optional. The built-in UDP manipulation is always performed. `drover-packet.bin` only adds an extra payload before it.
+
+## VPN tunnel mode
+
+If your VPN already routes UDP, set `voice = system` under `[drover]` in the root `drover.ini` and restart Discord. This leaves UDP to Windows and skips the extra discovery packets and delay, including `drover-packet.bin`. It also allows direct UDP if the VPN is off. Keep the existing `proxy` line for chat.

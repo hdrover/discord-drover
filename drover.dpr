@@ -1,17 +1,24 @@
 library drover;
 
+{$IFDEF FPC}{$ASMMODE INTEL}{$ENDIF}
+
 uses
-  System.SysUtils,
-  Winapi.Windows,
+  {$IFNDEF FPC}System.{$ENDIF}SysUtils,
+  {$IFNDEF FPC}Winapi.{$ENDIF}Windows,
   DDetours,
   WinSock2,
   SocketManager,
   Options,
-  System.IOUtils,
+  {$IFDEF FPC}Classes{$ELSE}System.IOUtils{$ENDIF},
   DiscordFolders,
-  Winapi.WinHTTP,
+  {$IFNDEF FPC}Winapi.{$ENDIF}WinHTTP,
   Injector,
   ProxyTranslator;
+
+{$IFDEF FPC}
+type
+  TWinHttpCurrentUserIEProxyConfig = WINHTTP_CURRENT_USER_IE_PROXY_CONFIG;
+{$ENDIF}
 
 const
   INTERNET_SETTINGS_KEY = '\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
@@ -78,89 +85,89 @@ var
   commandLineCache: string;
   guardMutex: THandle;
 
-procedure MyGetFileVersionInfoA;
+procedure MyGetFileVersionInfoA; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoA]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoA]
 end;
 
-procedure MyGetFileVersionInfoByHandle;
+procedure MyGetFileVersionInfoByHandle; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoByHandle]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoByHandle]
 end;
 
-procedure MyGetFileVersionInfoExA;
+procedure MyGetFileVersionInfoExA; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoExA]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoExA]
 end;
 
-procedure MyGetFileVersionInfoExW;
+procedure MyGetFileVersionInfoExW; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoExW]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoExW]
 end;
 
-procedure MyGetFileVersionInfoSizeA;
+procedure MyGetFileVersionInfoSizeA; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoSizeA]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoSizeA]
 end;
 
-procedure MyGetFileVersionInfoSizeExA;
+procedure MyGetFileVersionInfoSizeExA; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoSizeExA]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoSizeExA]
 end;
 
-procedure MyGetFileVersionInfoSizeExW;
+procedure MyGetFileVersionInfoSizeExW; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoSizeExW]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoSizeExW]
 end;
 
-procedure MyGetFileVersionInfoSizeW;
+procedure MyGetFileVersionInfoSizeW; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoSizeW]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoSizeW]
 end;
 
-procedure MyGetFileVersionInfoW;
+procedure MyGetFileVersionInfoW; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealGetFileVersionInfoW]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealGetFileVersionInfoW]
 end;
 
-procedure MyVerFindFileA;
+procedure MyVerFindFileA; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealVerFindFileA]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealVerFindFileA]
 end;
 
-procedure MyVerFindFileW;
+procedure MyVerFindFileW; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealVerFindFileW]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealVerFindFileW]
 end;
 
-procedure MyVerInstallFileA;
+procedure MyVerInstallFileA; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealVerInstallFileA]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealVerInstallFileA]
 end;
 
-procedure MyVerInstallFileW;
+procedure MyVerInstallFileW; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealVerInstallFileW]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealVerInstallFileW]
 end;
 
-procedure MyVerLanguageNameA;
+procedure MyVerLanguageNameA; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealVerLanguageNameA]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealVerLanguageNameA]
 end;
 
-procedure MyVerLanguageNameW;
+procedure MyVerLanguageNameW; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealVerLanguageNameW]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealVerLanguageNameW]
 end;
 
-procedure MyVerQueryValueA;
+procedure MyVerQueryValueA; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealVerQueryValueA]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealVerQueryValueA]
 end;
 
-procedure MyVerQueryValueW;
+procedure MyVerQueryValueW; {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
 asm
-  JMP [RealVerQueryValueW]
+  JMP [{$IFDEF FPC}RIP + {$ENDIF}RealVerQueryValueW]
 end;
 
 function ResolveConfigFilePath(const filename: string): string;
@@ -204,7 +211,7 @@ var
   path: string;
 begin
   path := ExcludeTrailingPathDelimiter(GetRegistryKeyPath(key));
-  result := (path <> '') and path.EndsWith(INTERNET_SETTINGS_KEY, true);
+  result := (path <> '') and SameText(Copy(path, Length(path) - Length(INTERNET_SETTINGS_KEY) + 1, MaxInt), INTERNET_SETTINGS_KEY);
 end;
 
 function GetFakeInternetSettingsValue(lpValueName: LPCWSTR; lpType: PDWORD; lpData: pointer; lpcbData: PDWORD): LongInt;
@@ -326,12 +333,12 @@ begin
 
     if not FileExists(dstOptionsPath) and not FileExists(dstDllPath) then
     begin
-      CopyFile(PChar(srcOptionsPath), PChar(dstOptionsPath), true);
-      CopyFile(PChar(srcDllPath), PChar(dstDllPath), true);
+      CopyFileW(PChar(srcOptionsPath), PChar(dstOptionsPath), true);
+      CopyFileW(PChar(srcDllPath), PChar(dstDllPath), true);
 
       srcPath := ResolveConfigFilePath(PACKET_FILENAME);
       if FileExists(srcPath) then
-        CopyFile(PChar(srcPath), PChar(dir + PACKET_FILENAME), true);
+        CopyFileW(PChar(srcPath), PChar(dir + PACKET_FILENAME), true);
     end;
   end;
 end;
@@ -402,6 +409,15 @@ begin
     ResumeThread(lpProcessInformation.hThread);
 end;
 
+function InsideQuotes(const s: string; pos: integer): boolean;
+var
+  i: integer;
+begin
+  result := false;
+  for i := 1 to pos do
+    if s[i] = '"' then result := not result;
+end;
+
 procedure BuildCommandLineCache;
 var
   s, proxyFlag: string;
@@ -419,7 +435,7 @@ begin
       // Insert before any unquoted "--" so Chromium does not ignore the flag
       proxyFlag := ' --proxy-server=' + proxyValue.FormatToChromeProxy;
       p := Pos(' -- ', s + ' ');
-      while (p > 0) and Odd(Copy(s, 1, p).CountChar('"')) do
+      while (p > 0) and InsideQuotes(s, p) do
         p := Pos(' -- ', s + ' ', p + 1);
       if p > 0 then
         Insert(proxyFlag, s, p)
@@ -557,7 +573,17 @@ begin
   if FileExists(packetPath) then
   begin
     try
+      {$IFDEF FPC}
+      with TFileStream.Create(packetPath, fmOpenRead or fmShareDenyNone) do
+      try
+        SetLength(packetData, Size);
+        if Size > 0 then ReadBuffer(packetData[0], Size);
+      finally
+        Free;
+      end;
+      {$ELSE}
       packetData := TFile.ReadAllBytes(packetPath);
+      {$ENDIF}
       if Length(packetData) > 0 then
         RealSendTo(sock, packetData[0], Length(packetData), 0, pDestAddr, destLen);
     except
@@ -610,7 +636,7 @@ var
   s: string;
 begin
   SetLength(s, MAX_PATH);
-  GetSystemDirectory(PChar(s), MAX_PATH);
+  GetSystemDirectoryW(PChar(s), MAX_PATH);
   result := IncludeTrailingPathDelimiter(PChar(s));
 end;
 
@@ -618,7 +644,7 @@ procedure LoadOriginalVersionDll;
 var
   hOriginal: THandle;
 begin
-  hOriginal := LoadLibrary(PChar(GetSystemFolder + 'version.dll'));
+  hOriginal := LoadLibraryW(PChar(GetSystemFolder + 'version.dll'));
   if hOriginal = 0 then
     raise Exception.Create('Error.');
 
@@ -690,32 +716,32 @@ begin
 
   BuildCommandLineCache;
 
-  RealGetEnvironmentVariableW := InterceptCreate(@GetEnvironmentVariableW, @MyGetEnvironmentVariableW, nil);
+  RealGetEnvironmentVariableW := InterceptCreate(@GetEnvironmentVariableW, @MyGetEnvironmentVariableW);
   if proxyValue.isSpecified then
   begin
-    RealRegQueryValueExW := InterceptCreate(@RegQueryValueExW, @MyRegQueryValueExW, nil);
-    InterceptCreate(@WinHttpGetIEProxyConfigForCurrentUser, @MyWinHttpGetIEProxyConfigForCurrentUser, nil);
+    RealRegQueryValueExW := InterceptCreate(@RegQueryValueExW, @MyRegQueryValueExW);
+    InterceptCreate(@WinHttpGetIEProxyConfigForCurrentUser, @MyWinHttpGetIEProxyConfigForCurrentUser);
   end;
 
-  RealCreateProcessW := InterceptCreate(@CreateProcessW, @MyCreateProcessW, nil);
-  RealMoveFileExW := InterceptCreate(@MoveFileExW, @MyMoveFileExW, nil);
-  RealGetCommandLineW := InterceptCreate(@GetCommandLineW, @MyGetCommandLineW, nil);
+  RealCreateProcessW := InterceptCreate(@CreateProcessW, @MyCreateProcessW);
+  RealMoveFileExW := InterceptCreate(@MoveFileExW, @MyMoveFileExW);
+  RealGetCommandLineW := InterceptCreate(@GetCommandLineW, @MyGetCommandLineW);
 
-  RealSocket := InterceptCreate(@socket, @MySocket, nil);
-  RealWSASocket := InterceptCreate(@WSASocket, @MyWSASocket, nil);
-  RealWSASend := InterceptCreate(@WSASend, @MyWSASend, nil);
+  RealSocket := InterceptCreate(@socket, @MySocket);
+  RealWSASocket := InterceptCreate(@WSASocket, @MyWSASocket);
+  RealWSASend := InterceptCreate(@WSASend, @MyWSASend);
   if proxyValue.isSocks5 then
   begin
-    RealWSARecv := InterceptCreate(@WSARecv, @MyWSARecv, nil);
-    RealCloseSocket := InterceptCreate(@closesocket, @MyCloseSocket, nil);
+    RealWSARecv := InterceptCreate(@WSARecv, @MyWSARecv);
+    RealCloseSocket := InterceptCreate(@closesocket, @MyCloseSocket);
   end;
   if not SameText(droverOptions.voice, 'system') then
   begin
-    RealWSASendTo := InterceptCreate(@WSASendTo, @MyWSASendTo, nil);
-    RealSendTo := InterceptCreate(@sendto, @MySendTo, nil);
-    RealWSASendMsg := InterceptCreate(@WSASendMsg, @MyWSASendMsg, nil);
+    RealWSASendTo := InterceptCreate(@WSASendTo, @MyWSASendTo);
+    RealSendTo := InterceptCreate(@sendto, @MySendTo);
+    RealWSASendMsg := InterceptCreate(@WSASendMsg, @MyWSASendMsg);
   end;
-  RealSend := InterceptCreate(@send, @MySend, nil);
-  RealRecv := InterceptCreate(@recv, @MyRecv, nil);
+  RealSend := InterceptCreate(@send, @MySend);
+  RealRecv := InterceptCreate(@recv, @MyRecv);
 
 end.

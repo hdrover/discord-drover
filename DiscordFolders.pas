@@ -3,7 +3,7 @@ unit DiscordFolders;
 interface
 
 uses
-  System.SysUtils;
+  {$IFNDEF FPC}System.{$ENDIF}SysUtils;
 
 const
   DISCORD_FILENAME_MAIN = 'Discord.exe';
@@ -41,8 +41,8 @@ function IsNativeDiscordLauncher(const filePath: string): boolean;
 implementation
 
 uses
-  Winapi.Windows,
-  System.IOUtils;
+  {$IFNDEF FPC}Winapi.{$ENDIF}Windows,
+  {$IFDEF FPC}Classes{$ELSE}System.IOUtils{$ENDIF};
 
 const
   // Must match {$SETPEUSERVERSION 17490.20310} in launcher.dpr; fixed marker, never change across releases
@@ -134,13 +134,40 @@ end;
 function GetAppHostDirs(const rootDir: string): TArray<string>;
 var
   dir: string;
+  {$IFDEF FPC}
+  entry: TSearchRec;
+  {$ENDIF}
 begin
   result := nil;
+  {$IFDEF FPC}
+  if FindFirst(IncludeTrailingPathDelimiter(rootDir) + 'app-*', faDirectory, entry) <> 0 then exit;
+  try
+    repeat
+      dir := IncludeTrailingPathDelimiter(rootDir) + entry.Name;
+      if DirHasDiscordExecutable(dir) then
+      begin
+        SetLength(result, Length(result) + 1);
+        result[High(result)] := IncludeTrailingPathDelimiter(dir);
+      end;
+    until FindNext(entry) <> 0;
+  finally
+    SysUtils.FindClose(entry);
+  end;
+  {$ELSE}
   if TDirectory.Exists(rootDir) then
     for dir in TDirectory.GetDirectories(rootDir, 'app-*') do
       if DirHasDiscordExecutable(dir) then
         result := result + [IncludeTrailingPathDelimiter(dir)];
+  {$ENDIF}
 end;
+
+{$IFDEF FPC}
+const
+  IMAGE_FILE_EXECUTABLE_IMAGE = $0002;
+  IMAGE_FILE_DLL = $2000;
+function GetFileSizeEx(h: THandle; var size: Int64): BOOL; stdcall; external 'kernel32';
+function SetFilePointerEx(h: THandle; offset: Int64; pos: pointer; origin: DWORD): BOOL; stdcall; external 'kernel32';
+{$ENDIF}
 
 function GetExeImageVersion(const filePath: string): Int64;
 const

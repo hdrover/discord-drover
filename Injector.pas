@@ -3,8 +3,8 @@ unit Injector;
 interface
 
 uses
-  System.SysUtils,
-  Winapi.Windows;
+  {$IFNDEF FPC}System.{$ENDIF}SysUtils,
+  {$IFNDEF FPC}Winapi.{$ENDIF}Windows;
 
 function NormalizeWinPath(const path: string): string;
 

@@ -57,7 +57,9 @@ var
   RealGetCommandLineW: function: LPWSTR; stdcall;
 
   RealSocket: function(af, type_, protocol: integer): TSocket; stdcall;
-  RealWSASocket: function(af, type_, protocol: integer; lpProtocolInfo: LPWSAPROTOCOL_INFO; g: GROUP; dwFlags: DWORD)
+  RealWSASocketA: function(af, type_, protocol: integer; lpProtocolInfo: LPWSAPROTOCOL_INFOA; g: GROUP; dwFlags: DWORD)
+    : TSocket; stdcall;
+  RealWSASocket: function(af, type_, protocol: integer; lpProtocolInfo: LPWSAPROTOCOL_INFOW; g: GROUP; dwFlags: DWORD)
     : TSocket; stdcall;
   RealWSASend: function(s: TSocket; lpBuffers: LPWSABUF; dwBufferCount: DWORD; lpNumberOfBytesSent: PDWORD;
     dwFlags: DWORD; lpOverlapped: LPWSAOVERLAPPED; lpCompletionRoutine: LPWSAOVERLAPPED_COMPLETION_ROUTINE)
@@ -457,7 +459,14 @@ begin
   sockManager.Add(result, type_, protocol);
 end;
 
-function MyWSASocket(af, type_, protocol: integer; lpProtocolInfo: LPWSAPROTOCOL_INFO; g: GROUP; dwFlags: DWORD)
+function MyWSASocketA(af, type_, protocol: integer; lpProtocolInfo: LPWSAPROTOCOL_INFOA; g: GROUP; dwFlags: DWORD)
+  : TSocket; stdcall;
+begin
+  result := RealWSASocketA(af, type_, protocol, lpProtocolInfo, g, dwFlags);
+  sockManager.Add(result, type_, protocol);
+end;
+
+function MyWSASocket(af, type_, protocol: integer; lpProtocolInfo: LPWSAPROTOCOL_INFOW; g: GROUP; dwFlags: DWORD)
   : TSocket; stdcall;
 begin
   result := RealWSASocket(af, type_, protocol, lpProtocolInfo, g, dwFlags);
@@ -728,13 +737,12 @@ begin
   RealGetCommandLineW := InterceptCreate(@GetCommandLineW, @MyGetCommandLineW);
 
   RealSocket := InterceptCreate(@socket, @MySocket);
-  RealWSASocket := InterceptCreate(@WSASocket, @MyWSASocket);
+  RealWSASocketA := InterceptCreate(@WSASocketA, @MyWSASocketA);
+  RealWSASocket := InterceptCreate(@WSASocketW, @MyWSASocket);
   RealWSASend := InterceptCreate(@WSASend, @MyWSASend);
+  RealCloseSocket := InterceptCreate(@closesocket, @MyCloseSocket);
   if proxyValue.isSocks5 then
-  begin
     RealWSARecv := InterceptCreate(@WSARecv, @MyWSARecv);
-    RealCloseSocket := InterceptCreate(@closesocket, @MyCloseSocket);
-  end;
   if not SameText(droverOptions.voice, 'system') then
   begin
     RealWSASendTo := InterceptCreate(@WSASendTo, @MyWSASendTo);
